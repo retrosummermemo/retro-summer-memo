@@ -20,7 +20,7 @@ type SidebarProps = {
 export function Sidebar({ section, onApplications, onProjects, onComparison, onPersonal, onExperience, onLibrary, save, onRetrySave, account, assistant }: SidebarProps) {
   return (
     <nav className="sidebar" aria-label="Secciones">
-      <span className="sidebar-brand" title="ReSuMe · Retro Summer Memo">
+      <span className="sidebar-brand" title="Retro Summer Memo">
         <LogoMark size={26} />
       </span>
       <button

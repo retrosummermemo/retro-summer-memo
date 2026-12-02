@@ -6,7 +6,7 @@
 import { readExtra, withExtra, type Extra } from './extra'
 
 /** Kinds the app understands; any other string is accepted and counts as an open step. */
-export type KnownStatusKind = 'active' | 'offer' | 'rejected' | 'withdrawn'
+export type KnownStatusKind = 'preparation' | 'active' | 'offer' | 'rejected' | 'withdrawn'
 export type ApplicationStatusKind = KnownStatusKind | (string & {})
 
 export type ApplicationStatus = {
@@ -70,6 +70,7 @@ export type NewApplication = {
 }
 
 export const statusKinds: { kind: ApplicationStatusKind; label: string }[] = [
+  { kind: 'preparation', label: 'En preparación' },
   { kind: 'active', label: 'En proceso' },
   { kind: 'offer', label: 'Oferta' },
   { kind: 'rejected', label: 'Rechazado' },
@@ -78,6 +79,7 @@ export const statusKinds: { kind: ApplicationStatusKind; label: string }[] = [
 
 export function defaultApplicationStatuses(): ApplicationStatus[] {
   return [
+    { id: 'preparing', name: 'En preparación', color: '#8a7355', kind: 'preparation' },
     { id: 'sent', name: 'CV enviado', color: '#6e7781', kind: 'active' },
     { id: 'accepted', name: 'CV aceptado', color: '#0969da', kind: 'active' },
     { id: 'hr-call', name: 'Call con RRHH', color: '#8250df', kind: 'active' },
@@ -101,7 +103,7 @@ export function createApplication(
   statuses: ApplicationStatus[],
   now: Date = new Date(),
 ): Application {
-  const status = initialStatus(statuses)
+  const status = (!input.appliedOn && statuses.find((item) => item.kind === 'preparation')) || initialStatus(statuses)
   const at = now.toISOString()
   const url = (input.url ?? '').trim()
   const events: ApplicationEvent[] = [{ id: crypto.randomUUID(), at, kind: 'status', statusId: status.id, text: '' }]
@@ -164,9 +166,38 @@ export function addApplicationNote(application: Application, text: string, now: 
   }
 }
 
-/** Deletes a note or any other event. Status changes stay: they are the history of the process. */
+export type NewApplicationEvent = {
+  kind: 'interview' | 'call' | 'challenge' | 'meeting' | 'task' | 'email' | 'note' | (string & {})
+  /** ISO timestamp (past or future). */
+  at: string
+  text: string
+  extra?: Extra
+}
+
+/** Schedules or logs a typed event (interview, call, challenge, task…) on the application. */
+export function addApplicationEvent(application: Application, input: NewApplicationEvent, now: Date = new Date()): Application {
+  const text = input.text.trim()
+  const kind = input.kind.trim() || 'note'
+  const parsed = Date.parse(input.at)
+  if (!text || Number.isNaN(parsed)) return application
+  const event: ApplicationEvent = {
+    id: crypto.randomUUID(),
+    at: new Date(parsed).toISOString(),
+    kind,
+    statusId: application.statusId,
+    text,
+    ...(input.extra && Object.keys(input.extra).length > 0 ? { extra: input.extra } : {}),
+  }
+  return {
+    ...application,
+    events: withEvents(application.events, [event]),
+    updatedAt: now.toISOString(),
+  }
+}
+
+/** Deletes a note or any other event. Status changes and recorded submissions stay: they are the history of the process. */
 export function removeApplicationNote(application: Application, eventId: string, now: Date = new Date()): Application {
-  const events = application.events.filter((event) => event.id !== eventId || event.kind === 'status')
+  const events = application.events.filter((event) => event.id !== eventId || event.kind === 'status' || event.kind === 'sent')
   if (events.length === application.events.length) return application
   return { ...application, events, updatedAt: now.toISOString() }
 }

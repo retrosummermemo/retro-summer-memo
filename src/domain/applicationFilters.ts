@@ -50,9 +50,10 @@ export function isOpen(application: Application, statusById: Map<string, Applica
   return kind !== 'rejected' && kind !== 'withdrawn'
 }
 
-/** Open, not holding an offer, nothing scheduled, and quiet for `days`. */
+/** Open (not preparation, not holding an offer), nothing scheduled, and quiet for `days`. */
 export function isStale(application: Application, statusById: Map<string, ApplicationStatus>, days: number, now: Date = new Date()): boolean {
-  if (!isOpen(application, statusById) || statusById.get(application.statusId)?.kind === 'offer') return false
+  const kind = statusById.get(application.statusId)?.kind ?? 'active'
+  if (!isOpen(application, statusById) || kind === 'offer' || kind === 'preparation') return false
   if (upcomingEvents(application, now).length > 0) return false
   return daysSince(lastActivity(application, now), now) >= days
 }
@@ -103,7 +104,10 @@ export function sortApplications(applications: Application[], sort: ApplicationS
 }
 
 function haystack(application: Application, statusById: Map<string, ApplicationStatus>) {
-  const notes = application.events.filter((event) => event.kind === 'note').map((event) => event.text)
+  const eventTexts = application.events.filter((event) => event.kind !== 'status').map((event) => event.text)
+  const extraTexts = application.extra
+    ? Object.values(application.extra).filter((value): value is string => typeof value === 'string')
+    : []
   return fold(
     [
       application.company,
@@ -111,8 +115,10 @@ function haystack(application: Application, statusById: Map<string, ApplicationS
       application.location,
       statusById.get(application.statusId)?.name ?? '',
       application.url,
+      sourceFromUrl(application.url),
       application.appliedOn,
-      ...notes,
+      ...extraTexts,
+      ...eventTexts,
     ].join(' \n '),
   )
 }
@@ -167,4 +173,44 @@ export function companyFromUrl(raw: string): string {
 function prettifySlug(slug: string) {
   const words = decodeURIComponent(slug).replace(/[-_]+/g, ' ').trim().split(/\s+/).filter(Boolean)
   return words.map((word) => word.charAt(0).toUpperCase() + word.slice(1)).join(' ')
+}
+
+const sourceHosts: { host: RegExp; label: string }[] = [
+  { host: /(^|\.)linkedin\.com$/, label: 'LinkedIn' },
+  { host: /(^|\.)greenhouse\.io$/, label: 'Greenhouse' },
+  { host: /(^|\.)lever\.co$/, label: 'Lever' },
+  { host: /(^|\.)ashbyhq\.com$/, label: 'Ashby' },
+  { host: /(^|\.)workable\.com$/, label: 'Workable' },
+  { host: /(^|\.)myworkdayjobs\.com$/, label: 'Workday' },
+  { host: /(^|\.)bamboohr\.com$/, label: 'BambooHR' },
+  { host: /(^|\.)recruitee\.com$/, label: 'Recruitee' },
+  { host: /(^|\.)teamtailor\.com$/, label: 'Teamtailor' },
+  { host: /(^|\.)breezy\.hr$/, label: 'Breezy' },
+  { host: /(^|\.)wellfound\.com$/, label: 'Wellfound' },
+  { host: /(^|\.)getonbrd\.com$/, label: 'Get on Board' },
+  { host: /(^|\.)indeed\.com$/, label: 'Indeed' },
+  { host: /(^|\.)glassdoor\.com$/, label: 'Glassdoor' },
+  { host: /(^|\.)computrabajo\./, label: 'Computrabajo' },
+  { host: /(^|\.)bumeran\./, label: 'Bumeran' },
+  { host: /(^|\.)zonajobs\./, label: 'ZonaJobs' },
+  { host: /(^|\.)ycombinator\.com$/, label: 'YC Work at a Startup' },
+]
+
+/** Human-friendly source / portal inferred from a posting URL, or '' when empty/invalid. */
+export function sourceFromUrl(raw: string): string {
+  const value = raw.trim()
+  if (!value) return ''
+  let url: URL
+  try {
+    url = new URL(/^https?:\/\//i.test(value) ? value : `https://${value}`)
+  } catch {
+    return ''
+  }
+  const host = url.hostname.toLowerCase().replace(/^www\./, '')
+  if (!host.includes('.')) return ''
+  const matched = sourceHosts.find((item) => item.host.test(host))
+  if (matched) return matched.label
+  const parts = host.split('.')
+  const name = parts.length >= 2 ? parts[parts.length - 2] : parts[0]
+  return name ? prettifySlug(name) : host
 }

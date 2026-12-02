@@ -100,7 +100,7 @@ describe('findDuplicates', () => {
 })
 
 describe('application lifecycle', () => {
-  it('starts in the first open step with its history', () => {
+  it('starts in preparation without inventing a submission', () => {
     const application = createApplication(
       { company: ' Acme ', title: 'Backend Engineer', url: 'https://linkedin.com/jobs/view/42', note: 'Referral' },
       statuses,
@@ -108,16 +108,16 @@ describe('application lifecycle', () => {
     )
     expect(application).toMatchObject({
       company: 'Acme',
-      statusId: 'sent',
+      statusId: 'preparing',
       postingKey: 'linkedin:42',
-      // Not guessed from the server's clock: shown from createdAt, in the user's time zone.
+      // A creation date is not a submission date.
       appliedOn: '',
       createdAt: '2026-05-01T12:00:00.000Z',
     })
     expect(createApplication({ company: 'Acme', title: 'X', appliedOn: '2026-04-30' }, statuses).appliedOn).toBe('2026-04-30')
     expect(application.events.map((event) => [event.kind, event.statusId, event.text])).toEqual([
-      ['status', 'sent', ''],
-      ['note', 'sent', 'Referral'],
+      ['status', 'preparing', ''],
+      ['note', 'preparing', 'Referral'],
     ])
   })
 
@@ -145,7 +145,7 @@ describe('application lifecycle', () => {
 
   it('adds open steps after the last open one and closing steps at the end', () => {
     const open = addStatus(statuses, '  Call con el CTO ')
-    expect(open.statuses.map((status) => status.id).indexOf(open.status.id)).toBe(5)
+    expect(open.statuses.map((status) => status.id).indexOf(open.status.id)).toBe(open.statuses.findIndex((status) => status.id === 'offer') - 1)
     expect(open.status).toMatchObject({ name: 'Call con el CTO', kind: 'active' })
     expect(statuses.some((status) => status.color === open.status.color)).toBe(false)
     const closing = addStatus(statuses, 'Ghosteado', 'withdrawn')

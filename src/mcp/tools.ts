@@ -36,14 +36,28 @@ import {
   setLevels,
   updateProfileInfo,
 } from '../domain/content'
+import { approvedExperience, personalExperiences, reviewStatus } from '../domain/experiences'
+import { normalizeIntegrationSource } from '../domain/integrations'
 import { buildCv } from '../domain/cvBuilder'
 import { buildCvVersion, deleteCv } from '../domain/documentOps'
 import type { ResumeDocument } from '../domain/model'
+import {
+  createAnnualMemo,
+  isValidCustomDomain,
+  normalizeCustomDomain,
+  personalSiteTemplateIds,
+  personalSiteTemplates,
+  type AnnualMemo,
+  type PersonalSite,
+} from '../domain/personalSite'
+import { templateIds } from '../domain/templates'
 import type { DocumentStore } from '../ports/documentStore'
 import { documentView, patchDocument, type EditableDocument } from './document'
 import { APP_URL, CV_GUIDE, MODEL_GUIDE } from './guide'
 import { reviewCv } from '../domain/cvReview'
 import type { PatchOperation } from './jsonPatch'
+import { readerLink } from '../domain/readerRoute'
+import { preparationStatuses, recordSubmission, submissions } from '../domain/submissions'
 
 export type ToolContext = { store: DocumentStore; now?: () => Date }
 
@@ -62,6 +76,7 @@ const documentParts = [
   'activeCvId',
   'applications',
   'applicationStatuses',
+  'personalSite',
 ] as const satisfies readonly (keyof EditableDocument)[]
 
 const patchOperation = z.object({
@@ -91,7 +106,9 @@ function summary(application: Application, statusById: Map<string, ApplicationSt
     company: application.company,
     title: application.title,
     status: statusById.get(application.statusId)?.name ?? application.statusId,
-    applied_on: application.appliedOn || application.createdAt.slice(0, 10),
+    applied_on: application.appliedOn || null,
+    created_at: application.createdAt,
+    view_url: readerLink({ view: 'applications', applicationId: application.id }, APP_URL),
     last_activity: activity,
     days_without_activity: daysSince(activity, now),
     location: application.location || undefined,
@@ -131,6 +148,21 @@ export function registerTools(server: McpServer, { store, now: clock = () => new
   // -------------------------------------------------------------------------
   // Reading
   // -------------------------------------------------------------------------
+
+  server.registerTool(
+    'verify_connection',
+    {
+      title: 'Verificar conexión con Retro Summer Memo',
+      description: 'Verifies access to the signed-in Retro Summer Memo account and records a verification timestamp visible in the app. Use during onboarding. Returns the profile name and a link to the career page.',
+      inputSchema: z.object({}),
+    },
+    async () => {
+      const document = await open()
+      const verifiedAt = clock().toISOString()
+      await store.save({ ...document, profile: { ...document.profile, extra: { ...document.profile.extra, assistantVerifiedAt: verifiedAt } } })
+      return json({ verified: true, profile_name: document.profile.name || null, verified_at: verifiedAt, view_url: readerLink({ view: 'career' }, APP_URL) })
+    },
+  )
 
   server.registerTool(
     'describe_model',
@@ -175,10 +207,10 @@ export function registerTools(server: McpServer, { store, now: clock = () => new
       title: 'Experiencias',
       description:
         "The experience bank: the achievements that may go into a CV, where each happened (the entry it is linked to) and the user's level. Filter with query (matches text, category and skills).",
-      inputSchema: z.object({ query: z.string().optional() }),
+      inputSchema: z.object({ query: z.string().optional(), status: z.enum(['approved', 'pending', 'dismissed']).default('approved') }),
       annotations: { readOnlyHint: true },
     },
-    async ({ query }) => {
+    async ({ query, status }) => {
       const document = await open()
       const words = fold(query ?? '').split(/\s+/).filter(Boolean)
       const levels = new Map(document.knowledge.map((answer) => [answer.id, answer.level]))
@@ -188,7 +220,7 @@ export function registerTools(server: McpServer, { store, now: clock = () => new
         ),
       )
       return json(
-        document.bank
+        document.bank.filter(item => reviewStatus(item) === status)
           .filter((item) => words.every((word) => fold([item.text, item.category, ...item.skills].join(' ')).includes(word)))
           .map((item) => {
             const level = levels.get(item.id)
@@ -256,7 +288,11 @@ export function registerTools(server: McpServer, { store, now: clock = () => new
         ...summary(application, statusById, now),
         posting: application.posting || undefined,
         cv: cvAttachment(document, application.attachment),
+        submissions: submissions(application).map((sent) => ({ ...sent, view_url: readerLink({ view: 'cvs', cvId: sent.cvId, versionId: sent.versionId }, APP_URL) })),
         history: application.events.map((event) => ({
+          id: event.id,
+          kind: event.kind,
+          extra: event.extra,
           at: event.at,
           step: statusById.get(event.statusId)?.name ?? event.statusId,
           ...(event.kind === 'status' ? { moved_to: statusById.get(event.statusId)?.name } : { note: event.text, note_id: event.id }),
@@ -364,7 +400,7 @@ export function registerTools(server: McpServer, { store, now: clock = () => new
       return json(
         sectionsView(document).map((section) => ({
           ...section,
-          entries: section.entries.map((entry) => ({ ...entry, experiences: document.bank.filter((item) => item.entryId === entry.id).length })),
+          entries: section.entries.map((entry) => ({ ...entry, experiences: document.bank.filter((item) => approvedExperience(item) && item.entryId === entry.id).length })),
         })),
       )
     },
@@ -445,11 +481,54 @@ export function registerTools(server: McpServer, { store, now: clock = () => new
   )
 
   server.registerTool(
+    'propose_experience',
+    {
+      title: 'Proponer un logro para revisión',
+      description: 'Use for achievements extracted from a conversation or shared material. Send one factual achievement per call. It remains pending until the user reviews it in Retro Summer Memo.',
+      inputSchema: z.object({
+        text: z.string().trim().min(1),
+        entry_id: z.string().optional(),
+        skills: z.array(z.string()).optional(),
+        category: z.string().optional(),
+        source: z.string().optional().describe('Origin connector: chatgpt, claude, grok…'),
+        source_context: z.string().optional().describe('Short label of the conversation or material it came from'),
+      }),
+      annotations: { idempotentHint: true },
+    },
+    async ({ text, entry_id, skills, category, source, source_context }) => {
+      const document = await open()
+      const registered = new Set(personalExperiences(document.bank, document.knowledge).map(item => item.id))
+      const normalized = text.toLocaleLowerCase().replace(/\s+/g, ' ')
+      const existing = document.bank.find(item => (registered.has(item.id) || !approvedExperience(item)) &&
+        item.entryId === (entry_id || undefined) && item.text.trim().toLocaleLowerCase().replace(/\s+/g, ' ') === normalized)
+      const view_url = readerLink({ view: 'achievements' }, APP_URL)
+      if (existing) return json({ experience_id: existing.id, status: reviewStatus(existing), view_url })
+      const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(JSON.stringify([entry_id || '', normalized])))
+      const id = 'proposal-' + Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, '0')).join('')
+      const proposed = saveExperience(document, {
+        id,
+        text,
+        entryId: entry_id,
+        skills,
+        category,
+        extra: {
+          reviewStatus: 'pending',
+          detectedAt: clock().toISOString(),
+          source: normalizeIntegrationSource(source, 'chatgpt'),
+          ...(source_context?.trim() ? { sourceContext: source_context.trim() } : {}),
+        },
+      })
+      await store.save(proposed.document)
+      return json({ experience_id: id, status: 'pending', view_url })
+    },
+  )
+
+  server.registerTool(
     'save_experience',
     {
       title: 'Crear o editar experiencia',
       description:
-        'Creates or updates an experience: one concrete achievement, written as the CV bullet ("Reduje la latencia un 40%…"). entry_id links it to where it happened (a role, a project… from list_sections; "" unlinks). level: how well the user knows it. Pass experience_id to update; only the fields sent change.',
+        'Use for explicitly confirmed achievements. For achievements extracted from chat or shared material use propose_experience. Creates or updates an experience: one concrete achievement, written as the CV bullet ("Reduje la latencia un 40%…"). entry_id links it to where it happened (a role, a project… from list_sections; "" unlinks). level: how well the user knows it. Pass experience_id to update; only the fields sent change.',
       inputSchema: z.object({
         experience_id: z.string().optional(),
         text: z.string().optional(),
@@ -516,14 +595,14 @@ export function registerTools(server: McpServer, { store, now: clock = () => new
     {
       title: 'Nueva postulación',
       description:
-        "Records that the user applied (or is applying) to a job. Starts in the first open step of their pipeline. If it looks like a posting or role they already applied to, nothing is created and the matches come back: ask the user, then call again with confirm_duplicate=true if they want to go ahead.",
+        "Creates a job opportunity in preparation, unless the user explicitly gives a historical applied_on date. Preparing a CV is not sending it. Use record_application_sent when the user confirms an actual submission and its version. If the posting or role already exists, nothing is created: ask the user before confirm_duplicate=true.",
       inputSchema: z.object({
         company: z.string().min(1),
         title: z.string().min(1),
         url: z.string().optional(),
         location: z.string().optional(),
         posting: z.string().optional().describe('Full posting text, if available'),
-        applied_on: isoDate.optional().describe("The user's local date (YYYY-MM-DD); omitted = the moment it was recorded"),
+        applied_on: isoDate.optional().describe("Only when the user actually applied: their local date (YYYY-MM-DD). Omitted = not sent / unknown."),
         note: z.string().optional().describe('First note: referral, salary asked, contact…'),
         confirm_duplicate: z.boolean().default(false),
       }),
@@ -531,7 +610,8 @@ export function registerTools(server: McpServer, { store, now: clock = () => new
     async (input) => {
       const document = await open()
       const now = clock()
-      const statusById = statusesOf(document)
+      const statuses = preparationStatuses(document.applicationStatuses)
+      const statusById = new Map(statuses.map((status) => [status.id, status]))
       const matches = findDuplicates(document.applications, input)
       if (!input.confirm_duplicate && matches.some((match) => match.reason !== 'same-company')) {
         return json({
@@ -550,10 +630,10 @@ export function registerTools(server: McpServer, { store, now: clock = () => new
           appliedOn: input.applied_on,
           note: input.note,
         },
-        document.applicationStatuses,
+        statuses,
         now,
       )
-      await store.save({ ...document, applications: [...document.applications, application] })
+      await store.save({ ...document, applicationStatuses: statuses, applications: [...document.applications, application] })
       return json({
         created: true,
         application: summary(application, statusById, now),
@@ -563,11 +643,88 @@ export function registerTools(server: McpServer, { store, now: clock = () => new
   )
 
   server.registerTool(
+    'record_application_sent',
+    {
+      title: 'Registrar CV enviado',
+      description: 'Only after the user says they sent a CV: records the exact existing version and actual local date in the opportunity history. Independent of the prepared CV, so later builds cannot change what was sent. Does not send emails or submit applications. Repeating the same submission is safe.',
+      inputSchema: z.object({ id: z.string(), cv_id: z.string(), version_id: z.string(), sent_on: isoDate }),
+      annotations: { idempotentHint: true },
+    },
+    async ({ id, cv_id, version_id, sent_on }) => {
+      const document = await open()
+      const next = recordSubmission(document, id, { cvId: cv_id, versionId: version_id, sentOn: sent_on }, clock())
+      if (next !== document) await store.save(next)
+      return json({ ...summary(findApplication(next, id), statusesOf(next), clock()), submissions: submissions(findApplication(next, id)) })
+    },
+  )
+
+  server.registerTool(
+    'save_application_event',
+    {
+      title: 'Registrar o corregir evento',
+      description: 'Schedules or corrects an interview, call, challenge or note. at must be an ISO timestamp with timezone; clarify ambiguous dates with the user. Future events appear in the agenda. Pass event_id to update an existing event. Status transitions and submissions use their dedicated tools.',
+      inputSchema: z.object({
+        id: z.string(),
+        event_id: z.string().optional(),
+        kind: z.enum(['interview', 'call', 'challenge', 'meeting', 'task', 'email', 'note']),
+        at: z.iso.datetime({ offset: true }),
+        text: z.string().min(1),
+        source: z.string().optional().describe('Origin integration: gmail, calendar, chatgpt, claude, grok…'),
+        source_context: z.string().optional().describe('Short provenance label (email sender/subject, calendar title, chat…)'),
+      }),
+    },
+    async ({ id, event_id, kind, at, text, source, source_context }) => {
+      const document = await open()
+      const application = findApplication(document, id)
+      const existing = event_id ? application.events.find((event) => event.id === event_id) : undefined
+      if (event_id && !existing) throw new Error('No existe ese evento.')
+      if (existing && (existing.kind === 'status' || existing.kind === 'sent')) throw new Error('Usá la herramienta específica para cambios de estado y envíos.')
+      const defaultSource = kind === 'email' ? 'gmail' : kind === 'interview' || kind === 'call' || kind === 'meeting' ? 'calendar' : 'chatgpt'
+      const nextExtra = {
+        ...(existing?.extra ?? {}),
+        source: normalizeIntegrationSource(source ?? existing?.extra?.source, defaultSource),
+        ...(source_context?.trim() ? { sourceContext: source_context.trim() } : {}),
+      }
+      const event = {
+        ...existing,
+        id: existing?.id ?? crypto.randomUUID(),
+        kind,
+        at: new Date(at).toISOString(),
+        text,
+        statusId: existing?.statusId ?? application.statusId,
+        extra: nextExtra,
+      }
+      const next = { ...application, updatedAt: clock().toISOString(), events: [...application.events.filter((item) => item.id !== event.id), event].sort((a, b) => a.at.localeCompare(b.at)) }
+      await store.save({ ...document, applications: document.applications.map((item) => item.id === id ? next : item) })
+      return json({ event_id: event.id, ...summary(next, statusesOf(document), clock()) })
+    },
+  )
+
+  server.registerTool(
+    'delete_application_event',
+    {
+      title: 'Eliminar evento',
+      description: 'Removes a scheduled event or note. Confirm with the user first. Status and submission history cannot be removed with this tool.',
+      inputSchema: z.object({ id: z.string(), event_id: z.string() }),
+      annotations: { destructiveHint: true },
+    },
+    async ({ id, event_id }) => {
+      const document = await open()
+      const application = findApplication(document, id)
+      const event = application.events.find((item) => item.id === event_id)
+      if (!event || event.kind === 'status' || event.kind === 'sent') throw new Error('Indicá una nota o evento existente; el historial de estados y envíos se conserva.')
+      const next = { ...application, updatedAt: clock().toISOString(), events: application.events.filter((item) => item.id !== event_id) }
+      await store.save({ ...document, applications: document.applications.map((item) => item.id === id ? next : item) })
+      return json({ deleted: true, ...summary(next, statusesOf(document), clock()) })
+    },
+  )
+
+  server.registerTool(
     'move_application',
     {
       title: 'Mover de estado',
       description:
-        'Moves an application to another step (status name or id), optionally with a note for that step. Keeps the history. A status that does not exist yet is created (e.g. "Call con el CEO").',
+        'Moves an application to another step (status name or id), optionally with a note. Keeps history. Unknown statuses are created. To record a CV submission use record_application_sent with the actual version and date, not this tool.',
       inputSchema: z.object({ id: z.string(), status: z.string(), note: z.string().optional() }),
       annotations: { idempotentHint: true },
     },
@@ -686,7 +843,7 @@ export function registerTools(server: McpServer, { store, now: clock = () => new
           .describe('Only these entries (roles, studies, projects…). Default: every role and study, plus entries of other sections that have chosen experiences.'),
         section_ids: z.array(z.string()).optional().describe('Other sections to include (ids or names), in order. Default: those with chosen experiences.'),
         include_education: z.boolean().default(true),
-        template: z.enum(['classic', 'timeline', 'sidebar']).optional(),
+        template: z.enum(templateIds).optional(),
         font: z.enum(['times', 'georgia', 'palatino', 'sans']).optional(),
         application_id: z.string().optional().describe('Attach the generated version to this application'),
       }),
@@ -727,7 +884,7 @@ export function registerTools(server: McpServer, { store, now: clock = () => new
       await store.save(next)
       const cv = next.cvs.find((item) => item.id === cvId)!
       const review = reviewCv(cv, cv.versions.at(-1)!.snapshot, next.bank)
-      return json({ cv_id: cvId, version_id: versionId, outline, review, review_and_download: APP_URL })
+      return json({ cv_id: cvId, version_id: versionId, outline, review, review_and_download: readerLink({ view: 'cvs', cvId, versionId }, APP_URL) })
     },
   )
 
@@ -743,7 +900,7 @@ export function registerTools(server: McpServer, { store, now: clock = () => new
         company: z.string().optional(),
         posting: z.string().optional(),
         summary: z.string().optional(),
-        template: z.enum(['classic', 'timeline', 'sidebar']).optional(),
+        template: z.enum(templateIds).optional(),
         font: z.enum(['times', 'georgia', 'palatino', 'sans']).optional(),
         font_size: z.union([z.literal(9), z.literal(10), z.literal(11), z.literal(12), z.literal(14)]).optional(),
         line_height: z.union([z.literal(1), z.literal(1.15), z.literal(1.5), z.literal(2)]).optional(),
@@ -778,7 +935,7 @@ export function registerTools(server: McpServer, { store, now: clock = () => new
     {
       title: 'Generar versión',
       description:
-        'Generates a new version of a CV from its current content (like "Generar" in the app). With pin_to_application_id, that application records this exact version as the one sent.',
+        'Generates a new version of a CV from its current content. pin_to_application_id associates the prepared version with an opportunity; it does NOT record a submission. Use record_application_sent only after the user confirms sending it.',
       inputSchema: z.object({ cv_id: z.string(), pin_to_application_id: z.string().optional() }),
     },
     async ({ cv_id, pin_to_application_id }) => {
@@ -799,7 +956,7 @@ export function registerTools(server: McpServer, { store, now: clock = () => new
       await store.save(next)
       const cv = next.cvs.find((item) => item.id === cv_id)!
       const review = reviewCv(cv, cv.versions.at(-1)!.snapshot, next.bank)
-      return json({ version_id: versionId, version: cv.versions.length, review, review_and_download: APP_URL })
+      return json({ cv_id, version_id: versionId, version: cv.versions.length, review, review_and_download: readerLink({ view: 'cvs', cvId: cv_id, versionId }, APP_URL) })
     },
   )
 
@@ -807,7 +964,7 @@ export function registerTools(server: McpServer, { store, now: clock = () => new
     'delete_cv',
     {
       title: 'Eliminar CV',
-      description: 'Deletes a CV and its versions. Applications that had it attached keep a dangling reference. Ask the user first.',
+      description: 'Deletes an unreferenced CV and its versions. CVs attached to opportunities or recorded in submission history must be kept. Ask the user first.',
       inputSchema: z.object({ id: z.string() }),
       annotations: { destructiveHint: true },
     },
@@ -815,13 +972,226 @@ export function registerTools(server: McpServer, { store, now: clock = () => new
       const document = await open()
       const cv = document.cvs.find((item) => item.id === id)
       if (!cv) throw new Error(`No existe el CV ${id}.`)
+      if (document.applications.some((application) => (application.attachment?.kind === 'cv' && application.attachment.cvId === id) || submissions(application).some((sent) => sent.cvId === id))) {
+        throw new Error('Este CV está asociado a una oportunidad o a un envío. Se conserva para mantener el historial.')
+      }
       await store.save(deleteCv(document, id))
       return json({ deleted: true, title: cv.title })
     },
   )
 
   // -------------------------------------------------------------------------
-  // Prompts: the three everyday requests, for clients that list prompts
+  // Personal site ("Mi sitio"): marketing & personal web page on custom domain
+  // -------------------------------------------------------------------------
+
+  server.registerTool(
+    'get_personal_site',
+    {
+      title: 'Ver sitio personal',
+      description: 'Reads the user’s personal web page ("Mi sitio") configuration, content, chosen template and custom domain.',
+      annotations: { readOnlyHint: true },
+    },
+    async () => {
+      const document = await open()
+      return json({
+        personal_site: document.personalSite,
+        templates: personalSiteTemplates.map(({ id, name, vibe, detail }) => ({ id, name, vibe, detail })),
+        view_url: readerLink({ view: 'site' }, APP_URL),
+      })
+    },
+  )
+
+  server.registerTool(
+    'update_personal_site',
+    {
+      title: 'Actualizar sitio personal',
+      description:
+        'Updates the user’s personal page ("Mi sitio"). Unlike CVs, this is their marketing / storytelling page (identity tagline, facets, bio, now, personal chapters, featured works/reels, links, creative template and custom domain). Only provided fields change.',
+      inputSchema: z.object({
+        template_id: z.enum(personalSiteTemplateIds).optional(),
+        custom_domain: z.string().optional().describe('Hostname without protocol, e.g. mateovidal.com'),
+        published: z.boolean().optional(),
+        display_name: z.string().optional(),
+        avatar_url: z.string().optional().describe('Optional portrait photo URL'),
+        tagline: z.string().optional().describe('Short personal greeting/intro line'),
+        location: z.string().optional(),
+        bio: z.string().optional(),
+        now: z.string().optional(),
+        facets: z.array(z.string()).optional(),
+        chapters: z
+          .array(z.object({ id: z.string().optional(), title: z.string(), body: z.string() }))
+          .optional(),
+        works: z
+          .array(
+            z.object({
+              id: z.string().optional(),
+              title: z.string(),
+              role: z.string().optional(),
+              year: z.string().optional(),
+              category: z.string().optional(),
+              summary: z.string().optional(),
+              url: z.string().optional(),
+            }),
+          )
+          .optional(),
+        links: z
+          .array(
+            z.object({
+              id: z.string().optional(),
+              label: z.string(),
+              url: z.string(),
+              note: z.string().optional(),
+            }),
+          )
+          .optional(),
+        cta_label: z.string().optional(),
+        cta_url: z.string().optional(),
+        colophon: z.string().optional(),
+        show_career_highlights: z.boolean().optional(),
+      }),
+    },
+    async (input) => {
+      const document = await open()
+      const current = document.personalSite
+      const nextDomain =
+        input.custom_domain !== undefined ? normalizeCustomDomain(input.custom_domain) : current.customDomain
+      if (nextDomain && !isValidCustomDomain(nextDomain)) {
+        throw new Error(`Dominio inválido "${input.custom_domain}". Usá solo el hostname, ej. mateovidal.com.`)
+      }
+      const nextPublished = input.published !== undefined ? input.published : current.published
+      if (nextPublished && !nextDomain) {
+        throw new Error('Para publicar el sitio personal primero configurá custom_domain.')
+      }
+
+      const nextSite: PersonalSite = {
+        ...current,
+        published: nextPublished,
+        customDomain: nextDomain,
+        templateId: input.template_id ?? current.templateId,
+        displayName: input.display_name ?? current.displayName,
+        avatarUrl: input.avatar_url ?? current.avatarUrl ?? '',
+        tagline: input.tagline ?? current.tagline,
+        location: input.location ?? current.location,
+        bio: input.bio ?? current.bio,
+        now: input.now ?? current.now,
+        facets: input.facets !== undefined ? input.facets.map((item) => item.trim()).filter(Boolean) : current.facets,
+        chapters:
+          input.chapters !== undefined
+            ? input.chapters.map((item) => ({
+                id: item.id?.trim() || crypto.randomUUID(),
+                title: item.title,
+                body: item.body,
+              }))
+            : current.chapters,
+        works:
+          input.works !== undefined
+            ? input.works.map((item) => ({
+                id: item.id?.trim() || crypto.randomUUID(),
+                title: item.title,
+                role: item.role ?? '',
+                year: item.year ?? '',
+                category: item.category ?? '',
+                summary: item.summary ?? '',
+                url: item.url ?? '',
+              }))
+            : current.works,
+        links:
+          input.links !== undefined
+            ? input.links.map((item) => ({
+                id: item.id?.trim() || crypto.randomUUID(),
+                label: item.label,
+                url: item.url,
+                ...(item.note ? { note: item.note } : {}),
+              }))
+            : current.links,
+        ctaLabel: input.cta_label ?? current.ctaLabel,
+        ctaUrl: input.cta_url ?? current.ctaUrl,
+        colophon: input.colophon ?? current.colophon,
+        showCareerHighlights:
+          input.show_career_highlights !== undefined ? input.show_career_highlights : current.showCareerHighlights,
+      }
+
+      await store.save({ ...document, personalSite: nextSite })
+      return json({
+        updated: true,
+        personal_site: nextSite,
+        view_url: readerLink({ view: 'site' }, APP_URL),
+        public_url: nextSite.published && nextSite.customDomain ? `https://${nextSite.customDomain}` : null,
+      })
+    },
+  )
+
+  server.registerTool(
+    'save_annual_memo',
+    {
+      title: 'Guardar memo anual',
+      description:
+        'Creates or updates a year-specific annual memo under personalSite.memos. Summarize the user’s overall trajectory briefly, but focus on what is new: recent projects, latest learnings, and newly added achievements/skills (not a hype/Spotify-Wrapped recap), so they can browse year after year.',
+      inputSchema: z.object({
+        year: z.string().describe('Year of the memo, e.g. "2026".'),
+        title: z.string().optional(),
+        subtitle: z.string().optional(),
+        template_id: z.enum(personalSiteTemplateIds).optional(),
+        intro: z.string().optional(),
+        highlights: z.array(z.string()).optional(),
+        chapters: z
+          .array(
+            z.object({
+              id: z.string().optional(),
+              title: z.string(),
+              body: z.string(),
+            }),
+          )
+          .optional(),
+        closing: z.string().optional(),
+        published: z.boolean().optional(),
+      }),
+    },
+    async (input) => {
+      const document = await open()
+      const current = document.personalSite
+      const cleanYear = input.year.trim() || String(new Date().getFullYear())
+      const existing = (current.memos ?? []).find((item) => item.year === cleanYear)
+      const base = existing ?? createAnnualMemo(cleanYear, current, document.profile.name)
+      const nextMemo: AnnualMemo = {
+        ...base,
+        year: cleanYear,
+        title: input.title ?? base.title,
+        subtitle: input.subtitle ?? base.subtitle,
+        templateId: input.template_id ?? base.templateId,
+        intro: input.intro ?? base.intro,
+        highlights:
+          input.highlights !== undefined
+            ? input.highlights.map((item) => item.trim()).filter(Boolean)
+            : base.highlights,
+        chapters:
+          input.chapters !== undefined
+            ? input.chapters.map((item) => ({
+                id: item.id?.trim() || crypto.randomUUID(),
+                title: item.title,
+                body: item.body,
+              }))
+            : base.chapters,
+        closing: input.closing ?? base.closing,
+        published: input.published ?? base.published,
+        updatedAt: new Date().toISOString(),
+      }
+      const memos = [
+        ...(current.memos ?? []).filter((item) => item.id !== nextMemo.id),
+        nextMemo,
+      ].sort((a, b) => b.year.localeCompare(a.year))
+      await store.save({ ...document, personalSite: { ...current, memos } })
+      return json({
+        saved: true,
+        memo: nextMemo,
+        all_years: memos.map((item) => item.year),
+        view_url: readerLink({ view: 'site' }, APP_URL),
+      })
+    },
+  )
+
+  // -------------------------------------------------------------------------
+  // Prompts: the everyday requests, for clients that list prompts
   // -------------------------------------------------------------------------
 
   const prompt = (text: string) => ({ messages: [{ role: 'user' as const, content: { type: 'text' as const, text } }] })
@@ -829,7 +1199,7 @@ export function registerTools(server: McpServer, { store, now: clock = () => new
   server.registerPrompt(
     'actualizar-mi-info',
     { title: 'Actualizá mi info', description: 'Carga tu perfil, trabajos, estudios y experiencias con lo que el asistente sabe de vos.' },
-    () => prompt('Actualizá mi info en Resume con todo lo que sabés de mí. Antes de guardar, mostrame un resumen y preguntame lo que falte (fechas, cifras). No inventes nada.'),
+    () => prompt('Actualizá mi info en Retro Summer Memo con todo lo que sabés de mí. Antes de guardar, mostrame un resumen y preguntame lo que falte (fechas, cifras). No inventes nada.'),
   )
 
   server.registerPrompt(

@@ -15,6 +15,7 @@
     }
   ],
   "rewrites": [
+    { "source": "/login", "destination": "/index.html" },
     { "source": "/oauth/consent", "destination": "/index.html" },
     { "source": "/mcp", "destination": "https://attrxmtjyjzfgopfrgnk.supabase.co/functions/v1/mcp/_site" },
     { "source": "/mcp/:path*", "destination": "https://attrxmtjyjzfgopfrgnk.supabase.co/functions/v1/mcp/_site/:path*" },

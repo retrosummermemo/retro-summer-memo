@@ -4,11 +4,12 @@
  * The app keeps the open CV's graph at the document root; here every CV carries its own graph,
  * so paths are stable (`/cvs/[id=…]/nodes`) regardless of which CV is open in the app.
  */
-import { diffTables, toTables } from '../adapters/supabase/rows'
+import { canonical, diffTables, toTables } from '../adapters/supabase/rows'
 import { rememberGraph, writeProfile } from '../domain/documentOps'
 import type { ResumeDocument } from '../domain/model'
 import { parseDocument } from '../domain/parse'
 import { applyPatch, type PatchOperation } from './jsonPatch'
+import { submissions } from '../domain/submissions'
 
 /** Every editable part of the document, CVs with their own graphs. Patch paths point into this. */
 export type EditableDocument = Omit<ResumeDocument, 'nodes' | 'edges'>
@@ -59,6 +60,15 @@ export type PatchResult = {
 export function patchDocument(document: ResumeDocument, operations: PatchOperation[], now: Date = new Date()): PatchResult {
   const patched = applyPatch(editable(document), operations)
   if (!isRecord(patched)) throw new Error('The document must stay an object')
+  // The generic editor must obey the same version guarantees as the dedicated tools.
+  for (const cv of document.cvs) {
+    const next = list(patched.cvs).find((item) => record(item).id === cv.id)
+    if (!next) continue
+    for (const version of cv.versions) {
+      const kept = list(record(next).versions).find((item) => record(item).id === version.id)
+      if (kept && canonical(kept) !== canonical(version)) throw new Error('Las versiones generadas son inmutables. Generá una nueva versión para corregir el CV.')
+    }
+  }
   fillMissing(patched, now.toISOString())
 
   const cvs = Array.isArray(patched.cvs) ? (patched.cvs as Record<string, unknown>[]) : []
@@ -70,6 +80,17 @@ export function patchDocument(document: ResumeDocument, operations: PatchOperati
     edges: Array.isArray(open?.edges) ? open.edges : [],
   })
   const next = writeProfile(parsed, parsed.profile)
+  for (const application of next.applications) {
+    const references = submissions(application)
+    if (application.attachment?.kind === 'cv') references.push({ ...application.attachment, sentOn: '' })
+    for (const reference of references) {
+      const existed = document.cvs.find((cv) => cv.id === reference.cvId)
+      const kept = next.cvs.find((cv) => cv.id === reference.cvId)
+      if (existed && (!kept || (reference.versionId && existed.versions.some((version) => version.id === reference.versionId) && !kept.versions.some((version) => version.id === reference.versionId)))) {
+        throw new Error('El CV o la versión están referenciados por una oportunidad. Conservá su historial.')
+      }
+    }
+  }
 
   return {
     document: next,

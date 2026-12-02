@@ -4,15 +4,18 @@
  * per signed-in user; otherwise it stays in this browser.
  */
 import { createClient } from '@supabase/supabase-js'
-import { createLocalStore } from './adapters/local'
+import { createLocalPublicSiteStore, createLocalStore } from './adapters/local'
+import { createLocalAuth } from './adapters/localAuth'
 import { createSupabaseAuth } from './adapters/supabase/auth'
 import { createSupabaseConsent } from './adapters/supabase/oauthConsent'
+import { createSupabasePublicSiteStore } from './adapters/supabase/publicSite'
 import { createSupabaseStore } from './adapters/supabase/store'
 import type { AuthGateway, OAuthConsent, Session } from './ports/auth'
 import type { DocumentStore } from './ports/documentStore'
+import type { PublicSiteStore } from './ports/publicSite'
 
 export type Backend =
-  | { kind: 'local'; store: DocumentStore }
+  | { kind: 'local'; store: DocumentStore; auth: AuthGateway; publicSites: PublicSiteStore }
   | {
       kind: 'supabase'
       auth: AuthGateway
@@ -21,6 +24,7 @@ export type Backend =
       /** Where assistants connect (the MCP Edge Function). */
       mcpUrl: string
       storeFor(session: Session): DocumentStore
+      publicSites: PublicSiteStore
       /** Local inbox for sign-in emails while developing against `supabase start`. */
       devMailbox: string
     }
@@ -28,7 +32,14 @@ export type Backend =
 export function createBackend(env: ImportMetaEnv = import.meta.env): Backend {
   const url = env.VITE_SUPABASE_URL
   const key = env.VITE_SUPABASE_PUBLISHABLE_KEY
-  if (!url || !key) return { kind: 'local', store: createLocalStore() }
+  if (!url || !key) {
+    return {
+      kind: 'local',
+      store: createLocalStore(),
+      auth: createLocalAuth(),
+      publicSites: createLocalPublicSiteStore(),
+    }
+  }
 
   const client = createClient(url, key)
   return {
@@ -43,6 +54,7 @@ export function createBackend(env: ImportMetaEnv = import.meta.env): Backend {
     // The app's own domain when it forwards /mcp (production); the function's URL otherwise.
     mcpUrl: env.VITE_MCP_URL || `${url.replace(/\/+$/, '')}/functions/v1/mcp`,
     storeFor: (session) => createSupabaseStore(client, session.userId),
+    publicSites: createSupabasePublicSiteStore(client),
     devMailbox: env.VITE_DEV_MAILBOX_URL ?? '',
   }
 }

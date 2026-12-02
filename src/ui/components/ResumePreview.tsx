@@ -1,7 +1,7 @@
 import { cloneElement, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactElement, type ReactNode } from 'react'
 import type { CatalogSection, EducationEntry, Snapshot, SnapshotBlock } from '../../domain/model'
 import { pageSpec, type FontId, type FontSize, type LineSpacing, type MarginId, type PageSize } from '../../domain/fonts'
-import type { TemplateId } from '../../domain/templates'
+import { templateHasLeftDates, templateHasRail, type TemplateId } from '../../domain/templates'
 
 type ResumePreviewProps = {
   snapshot: Snapshot | null
@@ -16,6 +16,7 @@ type ResumePreviewProps = {
   sections: CatalogSection[]
   blocks: SnapshotBlock[]
   highlightId?: string
+  readingLayout?: boolean
 }
 
 type BlockSection = 'header' | 'skills' | 'experience' | 'education' | 'extra' | 'pending'
@@ -34,7 +35,7 @@ const pads = {
   wide: { v: 72, h: 68 },
 }
 
-const minZoom = 0.62
+const minZoom = 0.15
 const maxZoom = 1.2
 
 export function ResumePreview({
@@ -50,6 +51,7 @@ export function ResumePreview({
   sections,
   blocks: extraBlocks,
   highlightId = '',
+  readingLayout = false,
 }: ResumePreviewProps) {
   const paper = pageSpec(pageSize)
   const pad = pads[marginId]
@@ -62,7 +64,7 @@ export function ResumePreview({
     () => previewBlocks(snapshot, templateId, innerWidth, enabledSections, sections, extraBlocks, highlightId, skillsFormat),
     [snapshot, templateId, innerWidth, enabledSections, sections, extraBlocks, highlightId, skillsFormat],
   )
-  const rail = templateId === 'sidebar' && blocks.some((block) => block.section === 'skills') && blocks.some((block) => block.section === 'experience')
+  const rail = templateHasRail(templateId) && blocks.some((block) => block.section === 'skills') && blocks.some((block) => block.section === 'experience')
   const measureRef = useRef<HTMLDivElement>(null)
   const frameRef = useRef<HTMLDivElement>(null)
   const [pages, setPages] = useState<number[][]>(() => [blocks.map((_, index) => index)])
@@ -81,7 +83,7 @@ export function ResumePreview({
     const heights = Array.from(root.children).map((child) => outerHeight(child as HTMLElement))
     const next = packSheets(blocks, heights, innerHeight, rail)
     setPages((current) => (samePages(current, next) ? current : next))
-  }, [blocks, rail, templateId, fontId, fontSize, lineHeight, marginId, pageSize, innerHeight])
+  }, [blocks, rail, templateId, fontId, fontSize, lineHeight, marginId, pageSize, innerHeight, readingLayout])
 
   useLayoutEffect(() => {
     const frame = frameRef.current
@@ -101,7 +103,13 @@ export function ResumePreview({
     const observer = new ResizeObserver(fit)
     observer.observe(pane)
     return () => observer.disconnect()
-  }, [paper.width, paper.height, pages, blocks])
+  }, [paper.width, paper.height, pages, blocks, readingLayout])
+
+  if (readingLayout) return (
+    <article className={`${pageClass} is-sheet resume-reading`}>
+      <SheetBody indexes={blocks.map((_, index) => index)} blocks={blocks} rail={rail} />
+    </article>
+  )
 
   return (
     <div ref={frameRef} className="sheet-zoom" style={{ width: paper.width * zoom.scale, height: zoom.height }}>
@@ -139,7 +147,7 @@ function previewBlocks(
   const placeholder = snapshot?.placeholder === true
   const skills = !placeholder && snapshot && enabled.has('skills') ? pageSkills(snapshot) : []
   const showExperience = !placeholder && Boolean(snapshot && enabled.has('experience') && snapshot.roles.length > 0)
-  const beside = templateId === 'sidebar' && (placeholder
+  const beside = templateHasRail(templateId) && (placeholder
     ? enabled.has('skills') && enabled.has('experience')
     : skills.length > 0 && showExperience)
   const mainWidth = Math.max(220, innerWidth - side - 28)
@@ -324,24 +332,25 @@ function companyBlock(
   highlightId: string,
 ) {
   const company = roles[0]?.company.toLocaleUpperCase() ?? ''
+  const leftDates = templateHasLeftDates(templateId)
   return block(
     `company-${roles.map((role) => role.id).join('-')}`,
     'experience',
     false,
     <div className="resume-role">
-      {company ? <div className="role-title">{company}</div> : null}
+      {company ? <div className="role-title role-org">{company}</div> : null}
       {roles.map((role) => {
         const dates = formatRange(role.start, role.end)
         const bullets = role.bullets.filter((bullet) => bullet.text)
         return (
           <div className="company-role" key={role.id}>
             <div className="role-head">
-              {templateId === 'timeline' ? <div className="role-dates">{dates}</div> : null}
+              {leftDates ? <div className="role-dates">{dates}</div> : null}
               <div>
                 {role.title ? <div className="role-title">{role.title}</div> : null}
                 {role.location ? <div className="role-company">{role.location}</div> : null}
               </div>
-              {templateId !== 'timeline' && dates ? <div className="role-dates">{dates}</div> : null}
+              {!leftDates && dates ? <div className="role-dates">{dates}</div> : null}
             </div>
             {bullets.length > 0 ? (
               <ul className="resume-bullets">
@@ -363,18 +372,19 @@ function studyBlock(
   templateId: TemplateId,
 ) {
   const dates = formatRange(entry.start, entry.end)
+  const leftDates = templateHasLeftDates(templateId)
   return block(
     entry.id,
     'education',
     false,
     <div className="resume-role">
       <div className="role-head">
-        {templateId === 'timeline' ? <div className="role-dates">{dates}</div> : null}
+        {leftDates ? <div className="role-dates">{dates}</div> : null}
         <div>
           {entry.school ? <div className="role-title">{entry.school}</div> : null}
           {entry.degree ? <div className="role-company">{entry.degree}</div> : null}
         </div>
-        {templateId !== 'timeline' && dates ? <div className="role-dates">{dates}</div> : null}
+        {!leftDates && dates ? <div className="role-dates">{dates}</div> : null}
       </div>
     </div>,
   )

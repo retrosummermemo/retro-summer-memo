@@ -36,6 +36,7 @@ import { defaultFont, defaultFontSize, defaultMargin, isFontId, isFontSize, isLi
 import { readExperiences, type Experience } from './experiences'
 import { readExtra, withExtra } from './extra'
 import { readApplications, readApplicationStatuses, withReferencedStatuses } from './applications'
+import { parsePersonalSite } from './personalSite'
 import { isTemplateId } from './templates'
 
 /**
@@ -76,6 +77,7 @@ export function parseDocument(value: unknown): ResumeDocument {
     knowledge: readKnowledge(value.knowledge, bank),
     applications,
     applicationStatuses: withReferencedStatuses(pipeline, applications),
+    personalSite: parsePersonalSite(value.personalSite),
   }
 }
 
@@ -497,6 +499,13 @@ export function parseSnapshot(value: unknown): Snapshot | null {
     education: Array.isArray(value.education) ? readEducation(value.education) : null,
     blocks: Array.isArray(value.blocks) ? readBlocks(value.blocks) : null,
     ...(value.placeholder === true ? { placeholder: true } : {}),
+    ...(isRecord(value.presentation) ? { presentation: {
+      templateId: isTemplateId(value.presentation.templateId) ? value.presentation.templateId : 'classic',
+      ...readStyle(value.presentation),
+      enabledSections: readEnabled(value.presentation.enabledSections),
+      sections: readSections(value.presentation.sections),
+      posting: readString(value.presentation.posting),
+    } } : {}),
   }
 }
 

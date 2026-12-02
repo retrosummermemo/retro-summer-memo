@@ -1,8 +1,9 @@
 import { defaultApplicationStatuses, type Application, type ApplicationStatus } from './applications'
 import type { Extra } from './extra'
 import { experienceCatalog } from './catalog'
-import { cloneSeedBank, type Experience } from './experiences'
+import { approvedExperience, cloneSeedBank, experienceHasEntry, type Experience } from './experiences'
 import type { FontId, FontSize, LineSpacing, MarginId, PageSize } from './fonts'
+import { emptyPersonalSite, type PersonalSite } from './personalSite'
 import type { TemplateId } from './templates'
 
 export type ProfileFieldKind = 'email' | 'phone' | 'text' | 'link'
@@ -196,6 +197,13 @@ export type Snapshot = {
   skillGroups: SkillGroup[]
   blocks: SnapshotBlock[] | null
   placeholder?: boolean
+  /** Frozen render settings for this version. Absent on historical versions. */
+  presentation?: CvPresentation
+}
+
+export type CvPresentation = Pick<Cv, 'templateId' | 'fontId' | 'fontSize' | 'lineHeight' | 'marginId' | 'pageSize' | 'skillsFormat' | 'enabledSections'> & {
+  sections: CatalogSection[]
+  posting: string
 }
 
 export type CvVersion = {
@@ -251,6 +259,8 @@ export type ResumeDocument = {
   applications: Application[]
   /** Pipeline steps, in order. */
   applicationStatuses: ApplicationStatus[]
+  /** Editable personal page ("Mi sitio") published on the user's custom domain. */
+  personalSite: PersonalSite
 }
 
 const builtinSectionDefs: { id: string; name: string }[] = [
@@ -516,6 +526,7 @@ export function createEmptyDocument(): ResumeDocument {
     nodes: [],
     edges: [],
     cvs: [],
+    personalSite: emptyPersonalSite(),
   }
 }
 
@@ -535,6 +546,7 @@ export function createSeedDocument(): ResumeDocument {
     activeCvId: 'seed-cv',
     nodes,
     edges,
+    personalSite: emptyPersonalSite(),
     cvs: [{
       id: 'seed-cv',
       title: 'CV',
@@ -729,7 +741,7 @@ function sectionBlocks(nodes: ResumeNode[], { sections, bank }: BuildContext): {
           const location = entry.location.trim()
           const description = entry.description.trim()
           const dates = [entry.start.trim(), entry.end.trim()].filter(Boolean).join(' – ')
-          const linked = bank.filter((item) => item.entryId === entry.id && (!experienceIds || experienceIds.has(item.id)))
+          const linked = bank.filter((item) => approvedExperience(item) && experienceHasEntry(item, entry.id) && (!experienceIds || experienceIds.has(item.id)))
           skills.push(...linked.flatMap((item) => item.skills))
           const bullets = linked.map((item) => item.text.trim()).filter(Boolean)
           const text = [[title, subtitle].filter(Boolean).join(' — '), location, dates].filter(Boolean).join(' · ') || description

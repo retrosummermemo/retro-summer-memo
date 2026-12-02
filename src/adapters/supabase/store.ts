@@ -49,7 +49,12 @@ export function createSupabaseStore(client: SupabaseClient, userId: string): Doc
         .eq('user_id', userId)
         .order('id')
         .range(from, from + PAGE - 1)
-      if (error) throw new Error(`Could not read ${table}: ${error.message}`)
+      if (error) {
+        if (table === 'personal_sites' && (error.code === '42P01' || error.code === 'PGRST205')) {
+          return []
+        }
+        throw new Error(`Could not read ${table}: ${error.message}`)
+      }
       const page = (data ?? []) as unknown as Row[]
       rows.push(...page)
       if (page.length < PAGE) return normalizeRows(table, rows)
@@ -95,19 +100,36 @@ export function createSupabaseStore(client: SupabaseClient, userId: string): Doc
         base = next
       }),
 
-    subscribe(onRemote) {
+    reviewExperience: (expected, decision) => exclusive(async () => {
+      if (expected.extra?.reviewStatus !== 'pending') throw new Error('El logro ya fue revisado.')
+      const extra = { ...expected.extra, reviewStatus: decision }
+      const skills = '{' + expected.skills.map(skill => JSON.stringify(skill)).join(',') + '}'
+      let update = client.from('experiences').update({ extra }).eq('user_id', userId).eq('id', expected.id)
+        .eq('text', expected.text).eq('category', expected.category).eq('extra', JSON.stringify(expected.extra))
+        .filter('skills', 'eq', skills)
+      update = expected.entryId ? update.eq('entry_id', expected.entryId) : update.is('entry_id', null)
+      const { data, error } = await update.select('id')
+      if (error) throw new Error(error.message)
+      if (!data?.length) throw new Error('El logro cambió. Revisá la versión actual antes de decidir.')
+    }),
+
+    subscribe(onRemote, onConnection) {
+      let disposed = false
+      onConnection?.('connecting')
       let timer: ReturnType<typeof setTimeout> | undefined
       const refresh = () =>
         exclusive(async () => {
           if (!base) return
           const remote = await readTables()
+          if (disposed) return
+          onConnection?.('live')
           // Echo of our own write, or nothing new.
           if (tablesEqual(remote, base)) return
           const known = base
           base = remote
           onRemote((local) => fromTables(mergeTables(known, toTables(local), remote), local))
         }).catch(() => {
-          // Transient read failure: the next change notification retries.
+          if (!disposed) onConnection?.('offline')
         })
 
       const schedule = () => {
@@ -123,12 +145,16 @@ export function createSupabaseStore(client: SupabaseClient, userId: string): Doc
       // after SUBSCRIBED, so read once more after that gap too.
       let settle: ReturnType<typeof setTimeout> | undefined
       channel.subscribe((status) => {
+        if (disposed) return
+        if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT' || status === 'CLOSED') onConnection?.('offline')
         if (status !== 'SUBSCRIBED') return
+        onConnection?.('connecting')
         schedule()
         clearTimeout(settle)
         settle = setTimeout(schedule, SETTLE_MS)
       })
       return () => {
+        disposed = true
         clearTimeout(timer)
         clearTimeout(settle)
         void client.removeChannel(channel)

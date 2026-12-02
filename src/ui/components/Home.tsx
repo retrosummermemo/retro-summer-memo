@@ -843,7 +843,7 @@ function fieldInputType(kind: ProfileField['kind']) {
 }
 
 function TemplateMark({ id }: { id: TemplateId }) {
-  if (id === 'sidebar') {
+  if (id === 'sidebar' || id === 'nordic' || id === 'split' || id === 'obsidian') {
     return (
       <span className="template-mark is-sidebar" aria-hidden="true">
         <span className="mark-rail" />
@@ -861,7 +861,7 @@ function TemplateMark({ id }: { id: TemplateId }) {
     )
   }
   return (
-    <span className={`template-mark is-${id}`} aria-hidden="true">
+    <span className="template-mark is-classic" aria-hidden="true">
       <span />
       <span />
       <span />
