@@ -4,6 +4,7 @@ import type { ResumeDocument } from '../domain/model'
 import { onboardingCompletion, workspaceSectionAccess } from '../domain/onboardingImport'
 import { readerLink } from '../domain/readerRoute'
 import type { DocumentStore } from '../ports/documentStore'
+import type { InboxStore } from '../ports/inbox'
 import type { OAuthConsent } from '../ports/auth'
 import { SignOutButton, type ReaderAccount } from './SignOut'
 import { useDocumentReader } from './useDocumentReader'
@@ -13,12 +14,13 @@ import { AutoUpdateSkillToast, CompanionNotification } from './components/assist
 import { prompts } from './components/assistant/prompts'
 import { useConnectedApps } from './components/assistant/useConnectedApps'
 import { WorkspaceBrand } from './components/brand/WorkspaceBrand'
-import { InteractiveOnboarding } from './components/onboarding/InteractiveOnboarding'
+import { MemoOnboarding } from './components/onboarding/MemoOnboarding'
 import { AssistantRequest, ReaderLink, type AssistantContext } from './components/reader/ReaderShared'
 import { ApplicationsReader } from './components/reader/ApplicationsReader'
 import { CvReader } from './components/reader/CvReader'
 import { HomeReader } from './components/reader/HomeReader'
 import { IntegrationsReader } from './components/reader/IntegrationsReader'
+import { MemoReader } from './components/reader/MemoReader'
 import { AchievementsReader } from './components/reader/AchievementsReader'
 import { CareerReader } from './components/reader/CareerReader'
 import { SettingsReader } from './components/reader/SettingsReader'
@@ -34,13 +36,15 @@ export type AssistantAccess = { mcpUrl: string; access: OAuthConsent }
 type AppProps = {
   initialDocument: ResumeDocument
   store: DocumentStore
+  /** What the user drops in the onboarding for their assistant to read. */
+  inbox?: InboxStore
   account?: ReaderAccount
   notice?: string
   assistant?: AssistantAccess
   startedFromLogin?: boolean
 }
 
-export default function App({ initialDocument, store, account, notice, assistant, startedFromLogin = false }: AppProps) {
+export default function App({ initialDocument, store, inbox, account, notice, assistant, startedFromLogin = false }: AppProps) {
   const { doc, connection, error, updatedAt, retry, reviewExperience, updateDocument } = useDocumentReader(store, initialDocument)
   const { route, navigate } = useReaderRoute()
   const [assistantOpen, setAssistantOpen] = useState(false)
@@ -65,7 +69,9 @@ export default function App({ initialDocument, store, account, notice, assistant
   const sectionLabel =
     route.view === 'onboarding'
       ? 'Onboarding'
-      : route.view === 'applications'
+      : route.view === 'memo'
+        ? 'Memo'
+        : route.view === 'applications'
         ? 'Postulaciones'
         : route.view === 'achievements' || route.view === 'profile'
           ? 'Mi Perfil'
@@ -94,12 +100,16 @@ export default function App({ initialDocument, store, account, notice, assistant
   if (route.view === 'onboarding') {
     return (
       <div className="onboard-shell workspace-theme">
-        <InteractiveOnboarding
+        <MemoOnboarding
           document={doc}
-          assistant={access}
+          inbox={inbox}
+          mcpUrl={assistant?.mcpUrl}
+          apps={assistant ? connections.apps : []}
           verified={verified}
+          refreshApps={connections.refresh}
+          onManageConnections={assistant ? () => setAssistantOpen(true) : undefined}
           onUpdateDocument={updateDocument}
-          onFinishToMaster={() => navigate({ view: 'career' })}
+          onOpenMemo={() => navigate({ view: 'memo' })}
         />
         {assistant && assistantOpen ? (
           <ConnectAssistant
@@ -247,6 +257,7 @@ export default function App({ initialDocument, store, account, notice, assistant
           route.view === 'achievements' ? <AchievementsReader document={doc} assistant={access} onReview={reviewExperience} /> :
           route.view === 'career' || route.view === 'profile' ? <CareerReader document={doc} navigate={navigate} assistant={access} onReview={reviewExperience} onUpdateDocument={updateDocument} /> :
           route.view === 'updates' ? <UpdatesReader document={doc} navigate={navigate} onReview={reviewExperience} onUpdateDocument={updateDocument} /> :
+          route.view === 'memo' ? <MemoReader document={doc} navigate={navigate} assistant={access} onUpdateDocument={updateDocument} /> :
           route.view === 'cvs' ? <CvReader document={doc} cvId={route.cvId} versionId={route.versionId} navigate={navigate} assistant={access} onUpdateDocument={updateDocument} /> :
           <ApplicationsReader document={doc} applicationId={route.applicationId} navigate={navigate} assistant={access} onUpdateDocument={updateDocument} />}
       </div>

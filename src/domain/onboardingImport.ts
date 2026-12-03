@@ -319,6 +319,7 @@ export function workspaceSectionAccess(doc: ResumeDocument): Record<ReaderRoute[
 
   return {
     onboarding: { enabled: true },
+    memo: { enabled: true },
     home: { enabled: true },
     site: { enabled: true },
     integrations: { enabled: true },

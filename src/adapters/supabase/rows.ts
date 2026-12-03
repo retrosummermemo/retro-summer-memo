@@ -10,6 +10,7 @@ import {
   type ApplicationStatus,
 } from '../../domain/applications'
 import { readCompanies, type Company } from '../../domain/companies'
+import { readMemo } from '../../domain/memo'
 import { readExperiences } from '../../domain/experiences'
 import type { Cv, CvVersion, KnowledgeAnswer, ResumeDocument, ResumeEdge, ResumeNode } from '../../domain/model'
 import { parseGraph, parseProfile, parseRoleGraph, parseSnapshot, readEnabled, readOwner, readSections, readStyle } from '../../domain/parse'
@@ -30,6 +31,7 @@ export const TABLES = [
   'personal_sites',
   'companies',
   'company_notes',
+  'memo_entries',
 ] as const
 
 export type TableName = (typeof TABLES)[number]
@@ -52,7 +54,11 @@ export const COLUMNS: Record<TableName, string> = {
   personal_sites: 'id,published,custom_domain,data,public_payload',
   companies: 'id,name,website,logo,about,mission,vision,core_values,sort,extra',
   company_notes: 'id,company_id,kind,happened_on,text,source,added_at,extra',
+  memo_entries: 'id,at,happened_on,kind,text,source,context,status,filed,extra',
 }
+
+/** Tables a migration added later: until it reaches a database, reading them yields no rows. */
+export const OPTIONAL_TABLES: ReadonlySet<TableName> = new Set(['personal_sites', 'memo_entries'])
 
 /** Built versions never change once written, so the diff only looks at which ids exist. */
 const IMMUTABLE: ReadonlySet<TableName> = new Set(['cv_versions'])
@@ -62,6 +68,7 @@ const TIMESTAMPS: Partial<Record<TableName, string[]>> = {
   applications: ['created_at', 'updated_at'],
   application_events: ['at'],
   company_notes: ['added_at'],
+  memo_entries: ['at'],
 }
 
 const EPOCH = new Date(0).toISOString()
@@ -150,6 +157,18 @@ export function toTables(document: ResumeDocument): Tables {
         extra: note.extra ?? {},
       })),
     ),
+    memo_entries: document.memo.map((entry) => ({
+      id: entry.id,
+      at: entry.at || EPOCH,
+      happened_on: entry.happenedOn,
+      kind: entry.kind,
+      text: entry.text,
+      source: entry.source,
+      context: entry.context,
+      status: entry.status,
+      filed: entry.filed,
+      extra: entry.extra ?? {},
+    })),
   }
 }
 
@@ -393,6 +412,20 @@ export function fromTables(tables: Tables, previous?: ResumeDocument): ResumeDoc
     applicationStatuses,
     personalSite,
     companies,
+    memo: readMemo(
+      (tables.memo_entries ?? []).map((row) => ({
+        id: row.id,
+        at: row.at,
+        happenedOn: row.happened_on,
+        kind: row.kind,
+        text: row.text,
+        source: row.source,
+        context: row.context,
+        status: row.status,
+        filed: row.filed,
+        extra: isRecord(row.extra) && Object.keys(row.extra).length > 0 ? row.extra : undefined,
+      })),
+    ),
   }
 }
 

@@ -1,9 +1,11 @@
 import { defineConfig } from 'vite'
+import { mcpWidgets } from './mcpWidgets.ts'
 
 // Bundles src/mcp (and the domain + Supabase store it reuses) into one ES module for the Deno
 // Edge Function. The MCP SDK and zod stay external: Deno resolves them through
 // supabase/functions/mcp/deno.json.
 export default defineConfig({
+  plugins: [mcpWidgets()],
   build: {
     lib: { entry: 'src/mcp/index.ts', formats: ['es'], fileName: () => 'mcp.js' },
     outDir: 'supabase/functions/mcp/generated',

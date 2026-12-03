@@ -1,4 +1,34 @@
-# CV builder + job applications tracker
+# Retro Summer Memo
+
+Your **Memo**: a living record of your professional life, kept by your AI assistant (ChatGPT,
+Claude, Gemini…) while you talk to it, plus everything built from it: your career, CVs tailored to
+each posting, your job applications and your personal site.
+
+- **The assistant listens.** Mention in any chat that you are writing a book, finished a course,
+  gave a talk or got a result at work, and it offers to keep it ("¿Lo sumo a tu Memo?"). It files
+  each fact where it belongs (creating sections like *Publicaciones* or *Intereses* when needed,
+  reusing the ones you have), never stores private life, and then tells you what to update: the
+  CVs built before that achievement, applications without a tailored CV, gaps worth an answer.
+- **It shows, not just tells.** CVs and the Memo are drawn right in the chat (MCP Apps, in ChatGPT
+  and Claude), with quick requests and accept/dismiss buttons.
+- **The web is where you look.** A 3-step onboarding (connect your AI, drop everything you have:
+  old CVs, LinkedIn, notes, links, dictated stories; watch the Memo fill), the Memo itself, your
+  CVs, applications and profile, updated live.
+
+| The CV, drawn in the chat | The Memo, in the chat |
+| --- | --- |
+| ![CV widget](docs/screenshots/30-chat-cv.jpg) | ![Memo widget](docs/screenshots/31-chat-memo.jpg) |
+
+| Onboarding: the Memo filling up while the assistant reads | The Memo in the app |
+| --- | --- |
+| ![Onboarding step 3](docs/screenshots/32-onboarding-memo-filling.jpg) | ![Memo view](docs/screenshots/33-memo-view.jpg) |
+
+Which assistants can do it today (checked 2026-12-03, `src/domain/assistants.ts`): Claude on every
+plan (Free allows one custom connector); ChatGPT saves only on Business, Enterprise and Edu (Pro
+reads); Gemini with personal accounts in the US, in English; Le Chat on every plan; any MCP client
+with remote servers and OAuth.
+
+## Also: CVs and the job search
 
 Three sections: **Postulaciones**, **Mis CVs** and **Mi perfil**, each with its own URL.
 
@@ -16,10 +46,10 @@ Three sections: **Postulaciones**, **Mis CVs** and **Mi perfil**, each with its 
 - **Mi perfil**: your data and career, your achievements (one CV line each) and the CV sections:
   what every CV is made from, entered once.
 
-It is driven by your assistant (ChatGPT, Claude, Gemini…) through an MCP server: "Preparemos mi
-Resume", a bare posting link, "Armemos el CV para <link>", "Mañana tengo call con RRHH de Acme",
-"Recién salí de la call con RRHH, te cuento…", "Investigá Acme". The app is the engine and the
-viewer, and shows the assistant's changes live.
+It is driven by your assistant through the MCP server: "Preparemos mi Memo", a bare posting link,
+"Armemos el CV para <link>", "Mañana tengo call con RRHH de Acme", "Recién salí de la call con
+RRHH, te cuento…", "Investigá Acme". The app is the engine and the viewer, and shows the
+assistant's changes live.
 
 | Mis CVs: a general CV per role, and the CV of each application | An application's CV, in the editor, in its own tab |
 | --- | --- |
@@ -58,6 +88,13 @@ supabase/     local stack config and SQL migrations (RLS: each user sees only th
 
 The UI and the use cases only talk to `ports/`. Swapping the backend means writing another
 adapter that passes `ports/documentStore.contract.ts`.
+
+The Memo lives in `domain/memo.ts` (filing facts, privacy, pending ones) and
+`domain/memoInsights.ts` (what to create, update, tailor or polish). The onboarding inbox is the
+`InboxStore` port (`memo_inbox` table plus the private `memo-inbox` storage bucket). The MCP server
+is `src/mcp` (`memoTools.ts` for the Memo, `views.ts` for what is drawn in the chat); the chat
+widgets in `src/mcp/widgets` are bundled into the function by `mcpWidgets.ts`, a Vite plugin, so
+nothing else is built or loaded.
 
 ## Run it
 

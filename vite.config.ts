@@ -1,5 +1,6 @@
 import react from '@vitejs/plugin-react'
 import { defineConfig } from 'vitest/config'
+import { mcpWidgets } from './mcpWidgets.ts'
 
 // `npm test`: unit tests. `npm run test:integration`: need `supabase start`.
 // `npm run test:mcp`: also need `supabase functions serve mcp`.
@@ -10,7 +11,7 @@ const include =
 
 // https://vite.dev/config/
 export default defineConfig({
-  plugins: [react()],
+  plugins: [react(), mcpWidgets()],
   test: {
     environment: 'node',
     include,

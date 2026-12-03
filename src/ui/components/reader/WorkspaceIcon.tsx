@@ -28,6 +28,7 @@ const paths = {
   sidebar: 'M3 5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5Z M9 3v18',
   history: 'M3 12a9 9 0 1 0 3-6.7L3 8 M3 3v5h5 M12 7v5l3 2',
   lock: 'M7 11V7a5 5 0 0 1 10 0v4 M5 11h14v10H5z',
+  memo: 'M6 3h11a2 2 0 0 1 2 2v16l-3-2-3 2-3-2-3 2-3-2V5a2 2 0 0 1 2-2Z M8 8h8 M8 12h8 M8 16h5',
 } as const
 
 export function WorkspaceIcon({ name, size = 18 }: { name: keyof typeof paths; size?: number }) {

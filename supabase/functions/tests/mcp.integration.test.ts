@@ -7,6 +7,7 @@
  */
 import { createClient } from '@supabase/supabase-js'
 import { beforeAll, describe, expect, it } from 'vitest'
+import { createSupabaseInbox } from '../../../src/adapters/supabase/inbox'
 import { createSupabaseStore } from '../../../src/adapters/supabase/store'
 import { openDocument } from '../../../src/app/openDocument'
 import { sampleDocument } from '../../../src/test/sample'
@@ -91,12 +92,13 @@ describe('MCP server', () => {
       expect.arrayContaining([
         'get_document', 'update_document', 'check_duplicates', 'create_application', 'move_application', 'build_cv', 'save_entry', 'list_sections',
         'save_debrief', 'get_company', 'save_company', 'save_company_note', 'get_started', 'schedule_step', 'import_career',
-        'application_stats', 'list_cvs', 'copy_cv',
+        'application_stats', 'list_cvs', 'copy_cv', 'remember', 'resolve_memo', 'get_memo', 'review_memo', 'read_inbox', 'mark_inbox_read',
+        'show_cv', 'show_memo',
       ]),
     )
     const { message: prompts } = await rpc(token, 'prompts/list')
     expect(prompts.result.prompts.map((item: { name: string }) => item.name)).toEqual([
-      'preparar-mi-resume', 'actualizar-mi-info', 'armar-cv', 'analizar-aviso', 'como-me-fue', 'investigar-empresa', 'preparar-entrevista', 'novedad',
+      'preparar-mi-resume', 'actualizar-mi-memo', 'actualizar-mi-info', 'armar-cv', 'analizar-aviso', 'como-me-fue', 'investigar-empresa', 'preparar-entrevista', 'novedad',
     ])
   })
 
@@ -207,5 +209,62 @@ describe('MCP server — editing anything', () => {
     expect(document?.profile.name).toBe('Guido Test')
     expect(document?.profile.jobs.at(-1)).toMatchObject({ company: 'S64', roles: [{ title: 'Tech Lead' }] })
     expect(document?.bank.some((item) => item.text === 'Lideré un equipo de 6 personas')).toBe(true)
+  })
+})
+
+describe('MCP server — the Memo', () => {
+  it('remembers facts into the database, and the app reads them back', async () => {
+    const user = await newUser()
+    await openDocument(createSupabaseStore(user.client, user.userId), () => sampleDocument())
+    const saved = await tool(user.token, 'remember', {
+      items: [{ text: 'Estoy escribiendo un libro de arquitectura', kind: 'project', section: 'Publicaciones', entry: { title: 'Arquitectura sin humo' } }],
+      confirmed: true,
+      source: 'claude',
+    })
+    expect(saved.remembered[0].status).toBe('saved')
+    const document = await createSupabaseStore(user.client, user.userId).load()
+    expect(document?.memo).toEqual([expect.objectContaining({ kind: 'project', status: 'saved', source: 'claude' })])
+    expect(document?.sections.find((section) => section.name === 'Publicaciones')?.entries?.[0].title).toBe('Arquitectura sin humo')
+  })
+
+  it('reads what the user uploaded, images included, and marks it read', async () => {
+    const user = await newUser()
+    await openDocument(createSupabaseStore(user.client, user.userId), () => sampleDocument())
+    const inbox = createSupabaseInbox(user.client, user.userId)
+    await inbox.add({ kind: 'text', name: 'Nota', text: 'Lideré el equipo de pagos de Acme durante 4 años.' })
+    const png = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10])
+    await inbox.add({ kind: 'file', name: 'certificado.png', text: '', mimeType: 'image/png' }, new Blob([png], { type: 'image/png' }))
+
+    const { message } = await rpc(user.token, 'tools/call', { name: 'read_inbox', arguments: {} })
+    const listed = JSON.parse(message.result.content[0].text)
+    expect(listed.total).toBe(2)
+    const file = listed.items.find((item: { kind: string }) => item.kind === 'file')
+    expect(file.download_url).toContain('/storage/v1/object/sign/memo-inbox/')
+    expect(message.result.content.find((item: { type: string }) => item.type === 'image')).toMatchObject({ mimeType: 'image/png' })
+
+    await tool(user.token, 'mark_inbox_read', { ids: listed.items.map((item: { id: string }) => item.id) })
+    expect((await inbox.list({ status: 'new' })).length).toBe(0)
+    expect((await tool(user.token, 'get_started')).inbox).toEqual({ new_items: 0 })
+  })
+
+  it("keeps each user's uploads to themselves", async () => {
+    const owner = await newUser()
+    const stranger = await newUser()
+    const item = await createSupabaseInbox(owner.client, owner.userId).add(
+      { kind: 'file', name: 'cv.txt', text: 'CV', mimeType: 'text/plain' },
+      new Blob(['CV'], { type: 'text/plain' }),
+    )
+    expect(await createSupabaseInbox(stranger.client, stranger.userId).list()).toEqual([])
+    const { data } = await stranger.client.storage.from('memo-inbox').download(item.storagePath)
+    expect(data).toBeNull()
+  })
+
+  it('serves the widgets that draw CVs and the Memo in the chat', async () => {
+    const user = await newUser()
+    await openDocument(createSupabaseStore(user.client, user.userId), () => sampleDocument())
+    const { message } = await rpc(user.token, 'resources/read', { uri: 'ui://retro-summer-memo/cv-v1.html' })
+    expect(message.result.contents[0]).toMatchObject({ mimeType: 'text/html;profile=mcp-app' })
+    const { message: shown } = await rpc(user.token, 'tools/call', { name: 'show_memo', arguments: {} })
+    expect(shown.result.structuredContent).toMatchObject({ kind: 'memo' })
   })
 })

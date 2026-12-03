@@ -38,6 +38,7 @@ import { readExtra, withExtra } from './extra'
 import { readApplications, readApplicationStatuses, withReferencedStatuses } from './applications'
 import { parsePersonalSite } from './personalSite'
 import { readCompanies } from './companies'
+import { readMemo } from './memo'
 import { isTemplateId } from './templates'
 
 /**
@@ -80,6 +81,7 @@ export function parseDocument(value: unknown): ResumeDocument {
     applicationStatuses: withReferencedStatuses(pipeline, applications),
     personalSite: parsePersonalSite(value.personalSite),
     companies: readCompanies(value.companies),
+    memo: readMemo(value.memo),
   }
 }
 

@@ -1,5 +1,6 @@
 import { defaultApplicationStatuses, type Application, type ApplicationStatus } from './applications'
 import type { Company } from './companies'
+import type { MemoEntry } from './memo'
 import type { Extra } from './extra'
 import { experienceCatalog } from './catalog'
 import { approvedExperience, cloneSeedBank, experienceHasEntry, type Experience } from './experiences'
@@ -272,6 +273,8 @@ export type ResumeDocument = {
   personalSite: PersonalSite
   /** What the user knows about the companies they apply to (matched to applications by name). */
   companies: Company[]
+  /** The Memo: what the user told their assistant about their professional life, and where each fact was filed. */
+  memo: MemoEntry[]
 }
 
 const builtinSectionDefs: { id: string; name: string }[] = [
@@ -495,6 +498,7 @@ export function createEmptyDocument(): ResumeDocument {
     applications: [],
     applicationStatuses: defaultApplicationStatuses(),
     companies: [],
+    memo: [],
     activeCvId: '',
     nodes: [],
     edges: [],
@@ -517,6 +521,7 @@ export function createSeedDocument(): ResumeDocument {
     applications: [],
     applicationStatuses: defaultApplicationStatuses(),
     companies: [],
+    memo: [],
     activeCvId: 'seed-cv',
     nodes,
     edges,
