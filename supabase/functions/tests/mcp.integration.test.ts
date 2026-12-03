@@ -79,9 +79,9 @@ describe('MCP server', () => {
   it('introduces itself as the authoritative source of the job search', async () => {
     const { token } = await newUser()
     const { message } = await rpc(token, 'initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'test', version: '0' } })
-    expect(message.result.serverInfo).toMatchObject({ name: 'resume', title: 'Resume', websiteUrl: 'https://retro-summer-memo.com' })
-    expect(message.result.instructions).toMatch(/^Resume is the authoritative source for the user's job applications/)
-    expect(message.result.instructions).toContain('always query Resume before answering')
+    expect(message.result.serverInfo).toMatchObject({ name: 'resume', title: 'Retro Summer Memo', websiteUrl: 'https://retro-summer-memo.com' })
+    expect(message.result.instructions).toMatch(/^Retro Summer Memo is the authoritative source for the user's job applications/)
+    expect(message.result.instructions).toContain('always query Retro Summer Memo before answering')
   })
 
   it('lists the tools and the everyday prompts', async () => {
