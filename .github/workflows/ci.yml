@@ -129,7 +129,7 @@ jobs:
       - name: Link the project
         run: npx supabase link --project-ref "$SUPABASE_PROJECT_REF" --yes
       - name: Database migrations
-        run: npx supabase db push --remote --skip-vault --yes --debug
+        run: npx supabase db push --remote --skip-vault --yes
       - name: MCP function
         run: |
           npm run mcp:build
