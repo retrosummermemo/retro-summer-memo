@@ -1,8 +1,8 @@
 /** Widget: a CV drawn in the chat, as it prints, with its review and quick requests. */
-import { ask, brandBar, h, start, useStyles } from './shared'
+import { ask, brandBar, h, start, addStyles } from './shared'
 import type { CvView } from './types'
 
-useStyles(`
+addStyles(`
 .page { background: #FFFFFF; color: #1F1B22; border: 1px solid var(--line); border-radius: 6px; padding: 28px 30px; box-shadow: 0 1px 2px rgba(0,0,0,.06), 0 8px 24px rgba(83,67,97,.08); font-size: 12.5px; line-height: 1.45; max-width: 820px; margin: 0 auto; width: 100%; }
 .page.serif { font-family: "EB Garamond", Garamond, "Times New Roman", serif; font-size: 13.5px; }
 .page h1 { margin: 0; font-size: 22px; letter-spacing: .01em; color: var(--accent); }

@@ -1,8 +1,8 @@
 /** Widget: the user's Memo in the chat: what it holds, what waits for a yes, and what to do next. */
-import { ask, brandBar, h, start, useStyles } from './shared'
+import { ask, brandBar, h, start, addStyles } from './shared'
 import type { MemoView, MemoViewFact } from './types'
 
-useStyles(`
+addStyles(`
 .stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(96px, 1fr)); gap: 8px; }
 .stat { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; }
 .stat b { display: block; font-size: 20px; color: var(--plum); }

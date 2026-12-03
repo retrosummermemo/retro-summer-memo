@@ -41,7 +41,7 @@ a { color: var(--apricot); }
 .empty { padding: 24px; text-align: center; color: var(--muted); }
 `
 
-export function useStyles(css: string) {
+export function addStyles(css: string) {
   const style = document.createElement('style')
   style.textContent = baseStyle + css
   document.head.append(style)
