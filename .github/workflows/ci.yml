@@ -122,8 +122,14 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
+      # GitHub runners have no IPv6, so the CLI must reach the database through the IPv4 pooler.
+      # An ad-hoc --remote=<ref> stopped looking the pooler up on its own ("IPv6 is not supported on
+      # your current network"); linking first saves the pooler URL in supabase/.temp, and a push to
+      # the linked project uses it.
+      - name: Link the project
+        run: npx supabase link --project-ref "$SUPABASE_PROJECT_REF" --yes
       - name: Database migrations
-        run: npx supabase db push --remote="$SUPABASE_PROJECT_REF" --skip-vault --yes --debug
+        run: npx supabase db push --remote --skip-vault --yes --debug
       - name: MCP function
         run: |
           npm run mcp:build
