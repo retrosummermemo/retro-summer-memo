@@ -5,8 +5,12 @@
 
 import { readExtra, withExtra, type Extra } from './extra'
 
-/** Kinds the app understands; any other string is accepted and counts as an open step. */
-export type KnownStatusKind = 'preparation' | 'active' | 'offer' | 'rejected' | 'withdrawn'
+/**
+ * Kinds the app understands; any other string is accepted and counts as an open step.
+ * `preparation`: saved to prepare a CV before applying.
+ * `considering`: a posting the user is weighing and has not applied to yet.
+ */
+export type KnownStatusKind = 'preparation' | 'considering' | 'active' | 'offer' | 'rejected' | 'withdrawn'
 export type ApplicationStatusKind = KnownStatusKind | (string & {})
 
 export type ApplicationStatus = {
@@ -28,14 +32,36 @@ export type ApplicationEvent = {
   at: string
   /**
    * `status`: the application moved into `statusId`. `note`: something added while in `statusId`.
-   * Any other kind is accepted too (interview, call, email, task…); with `at` in the future it is
-   * something coming up.
+   * `debrief`: how a step went (`text`), with the details in `debrief`. Any other kind is accepted
+   * too (interview, call, email, task…); with `at` in the future it is something coming up.
    */
-  kind: 'status' | 'note' | (string & {})
+  kind: 'status' | 'note' | 'debrief' | (string & {})
   statusId: string
   text: string
+  /** What happened in an interview or call, told by the user. */
+  debrief?: Debrief
   extra?: Extra
 }
+
+/** The user's own account of a step (a call, an interview, a challenge review). */
+export type Debrief = {
+  /** How it felt, 1 (mal) to 5 (excelente); null when not said. */
+  rating: number | null
+  /** Who was there: "Laura (RRHH)", "el CTO". */
+  people: string[]
+  /** What they asked or asked for. */
+  asked: string[]
+  /** What the user said: answers, points made, numbers given. */
+  said: string[]
+  /** What the user did not say, held back or forgot. */
+  unsaid: string[]
+  /** What they liked. */
+  liked: string[]
+  /** Doubts or objections they raised, what did not land. */
+  concerns: string[]
+}
+
+export const debriefLists = ['people', 'asked', 'said', 'unsaid', 'liked', 'concerns'] as const satisfies readonly (keyof Debrief)[]
 
 export type Application = {
   id: string
@@ -67,10 +93,17 @@ export type NewApplication = {
   appliedOn?: string
   attachment?: ApplicationAttachment | null
   note?: string
+  /** Step it starts in; default: the first open step (initialStatus). */
+  statusId?: string
 }
+
+/** Default step for postings the user is weighing. */
+const CONSIDERING_ID = 'considering'
+const CONSIDERING_NAME = 'Analizando propuesta'
 
 export const statusKinds: { kind: ApplicationStatusKind; label: string }[] = [
   { kind: 'preparation', label: 'En preparación' },
+  { kind: 'considering', label: 'Analizando' },
   { kind: 'active', label: 'En proceso' },
   { kind: 'offer', label: 'Oferta' },
   { kind: 'rejected', label: 'Rechazado' },
@@ -79,6 +112,7 @@ export const statusKinds: { kind: ApplicationStatusKind; label: string }[] = [
 
 export function defaultApplicationStatuses(): ApplicationStatus[] {
   return [
+    { id: CONSIDERING_ID, name: CONSIDERING_NAME, color: '#1b7c83', kind: 'considering' },
     { id: 'preparing', name: 'En preparación', color: '#8a7355', kind: 'preparation' },
     { id: 'sent', name: 'CV enviado', color: '#6e7781', kind: 'active' },
     { id: 'accepted', name: 'CV aceptado', color: '#0969da', kind: 'active' },
@@ -91,11 +125,28 @@ export function defaultApplicationStatuses(): ApplicationStatus[] {
   ]
 }
 
-/** First status of the pipeline: where new applications start. */
+/** First open step of the pipeline: where applications the user already sent start. */
 export function initialStatus(statuses: ApplicationStatus[]): ApplicationStatus {
   const status = statuses.find((item) => item.kind === 'active') ?? statuses[0]
   if (!status) throw new Error('No application statuses defined')
   return status
+}
+
+/**
+ * The step for postings the user is weighing (kind `considering`, "Analizando propuesta" by
+ * default). Pipelines saved before it existed get it, first.
+ */
+export function consideringStatus(statuses: ApplicationStatus[]): { statuses: ApplicationStatus[]; status: ApplicationStatus; created: boolean } {
+  const existing = statuses.find((status) => status.kind === 'considering')
+  if (existing) return { statuses, status: existing, created: false }
+  const added = addStatus(statuses, CONSIDERING_NAME, 'considering')
+  const status = statuses.some((item) => item.id === CONSIDERING_ID) ? added.status : { ...added.status, id: CONSIDERING_ID }
+  return { statuses: added.statuses.map((item) => (item === added.status ? status : item)), status, created: true }
+}
+
+/** True for the steps where the user has not applied yet. */
+export function isConsidering(status: ApplicationStatus | undefined): boolean {
+  return status?.kind === 'considering'
 }
 
 export function createApplication(
@@ -103,7 +154,10 @@ export function createApplication(
   statuses: ApplicationStatus[],
   now: Date = new Date(),
 ): Application {
-  const status = (!input.appliedOn && statuses.find((item) => item.kind === 'preparation')) || initialStatus(statuses)
+  const status =
+    (input.statusId && statuses.find((item) => item.id === input.statusId)) ||
+    (!input.appliedOn && statuses.find((item) => item.kind === 'preparation')) ||
+    initialStatus(statuses)
   const at = now.toISOString()
   const url = (input.url ?? '').trim()
   const events: ApplicationEvent[] = [{ id: crypto.randomUUID(), at, kind: 'status', statusId: status.id, text: '' }]
@@ -127,14 +181,64 @@ export function createApplication(
   }
 }
 
-/** Moves an application to another step, recording it in the history. */
-export function moveApplication(application: Application, statusId: string, note = '', now: Date = new Date()): Application {
+export type MoveOptions = {
+  /** The pipeline: with it, leaving "Analizando propuesta" for a real step records the day the user applied. */
+  statuses?: ApplicationStatus[]
+  /** That day (yyyy-mm-dd, the user's local date). Default: today in UTC. */
+  appliedOn?: string
+}
+
+/**
+ * Moves an application to another step, recording it in the history. Moving out of a considering
+ * step into an open one or an offer means the user applied: `appliedOn` is set when still empty.
+ */
+export function moveApplication(application: Application, statusId: string, note = '', now: Date = new Date(), options: MoveOptions = {}): Application {
   if (application.statusId === statusId && !note.trim()) return application
   const at = now.toISOString()
   const added: ApplicationEvent[] = []
   if (application.statusId !== statusId) added.push({ id: crypto.randomUUID(), at, kind: 'status', statusId, text: '' })
   if (note.trim()) added.push({ id: crypto.randomUUID(), at, kind: 'note', statusId, text: note.trim() })
-  return { ...application, statusId, events: withEvents(application.events, added), updatedAt: at }
+  const next = { ...application, statusId, events: withEvents(application.events, added), updatedAt: at }
+  return appliesNow(application, statusId, options.statuses) && !application.appliedOn ? { ...next, appliedOn: options.appliedOn || at.slice(0, 10) } : next
+}
+
+/** Leaving a considering step for one where the process goes on (not discarded nor rejected). */
+function appliesNow(application: Application, statusId: string, statuses: ApplicationStatus[] | undefined): boolean {
+  if (!statuses || application.statusId === statusId) return false
+  const from = statuses.find((status) => status.id === application.statusId)
+  const to = statuses.find((status) => status.id === statusId)
+  return isConsidering(from) && !!to && !isConsidering(to) && to.kind !== 'rejected' && to.kind !== 'withdrawn'
+}
+
+export type ScheduledInput = {
+  /** The event to change; a new one is added when missing. */
+  id?: string
+  /** When it is (ISO). */
+  at: string
+  /** call, interview, challenge, meeting… */
+  kind: string
+  /** What it is: "Call con Laura de RRHH", "Entrega del challenge". */
+  text: string
+  /** Step it belongs to; defaults to the step the application is in. */
+  statusId?: string
+}
+
+/** Puts something on the application's calendar (a call, an interview, a deadline), or moves it. */
+export function scheduleEvent(application: Application, input: ScheduledInput, now: Date = new Date()): { application: Application; eventId: string } {
+  const existing = input.id ? application.events.find((event) => event.id === input.id) : undefined
+  if (input.id && !existing) throw new Error(`No existe el evento ${input.id} en esta postulación.`)
+  if (existing && (existing.kind === 'status' || existing.kind === 'debrief')) throw new Error('Ese evento no es algo agendado.')
+  const kind = input.kind.trim() || 'event'
+  if (kind === 'status' || kind === 'debrief' || kind === 'note') throw new Error(`"${kind}" no es un tipo de evento agendable: usá call, interview, challenge…`)
+  const event: ApplicationEvent = {
+    ...(existing ?? { id: crypto.randomUUID() }),
+    at: input.at,
+    kind,
+    text: input.text.trim(),
+    statusId: input.statusId ?? existing?.statusId ?? application.statusId,
+  }
+  const events = withEvents(application.events.filter((item) => item.id !== event.id), [event])
+  return { application: { ...application, events, updatedAt: now.toISOString() }, eventId: event.id }
 }
 
 /**
@@ -202,6 +306,95 @@ export function removeApplicationNote(application: Application, eventId: string,
   return { ...application, events, updatedAt: now.toISOString() }
 }
 
+export type DebriefInput = Partial<Debrief> & {
+  /** The debrief to change; a new one is added when missing. */
+  id?: string
+  /** Step it belongs to; defaults to the step the application is in. */
+  statusId?: string
+  /** When it happened (ISO); defaults to now. */
+  at?: string
+  /** How it went, in the user's words. */
+  text?: string
+}
+
+export function emptyDebrief(): Debrief {
+  return { rating: null, people: [], asked: [], said: [], unsaid: [], liked: [], concerns: [] }
+}
+
+/**
+ * Adds how a step went, or changes one already told (only the fields given change). Returns the
+ * application and the debrief's event id.
+ */
+export function saveDebrief(application: Application, input: DebriefInput, now: Date = new Date()): { application: Application; eventId: string } {
+  const existing = input.id ? application.events.find((event) => event.id === input.id) : undefined
+  if (input.id && !existing) throw new Error(`No existe el evento ${input.id} en esta postulación.`)
+  if (existing?.kind === 'status') throw new Error('Un cambio de estado no lleva bitácora: agregá una nueva.')
+  const base = existing?.debrief ?? emptyDebrief()
+  const debrief: Debrief = { ...base, rating: input.rating === undefined ? base.rating : readRating(input.rating) }
+  for (const key of debriefLists) if (input[key] !== undefined) debrief[key] = cleanList(input[key])
+  const event: ApplicationEvent = {
+    ...(existing ?? { id: crypto.randomUUID(), kind: 'debrief', text: '' }),
+    at: input.at ?? existing?.at ?? now.toISOString(),
+    statusId: input.statusId ?? existing?.statusId ?? application.statusId,
+    text: input.text === undefined ? existing?.text ?? '' : input.text.trim(),
+    debrief,
+  }
+  const events = withEvents(application.events.filter((item) => item.id !== event.id), [event])
+  return { application: { ...application, events, updatedAt: now.toISOString() }, eventId: event.id }
+}
+
+/** True when the debrief says nothing yet. */
+export function isEmptyDebrief(debrief: Debrief): boolean {
+  return debrief.rating === null && debriefLists.every((key) => debrief[key].length === 0)
+}
+
+export type StageVisit = {
+  statusId: string
+  /** When the application got there (ISO). */
+  since: string
+  /** What happened while there: notes, debriefs, past calls… in date order. */
+  events: ApplicationEvent[]
+  current: boolean
+}
+
+/**
+ * The process told step by step: each time the application moved, with what happened in that
+ * step. Things scheduled after `now` are left out (they are coming up, not history).
+ */
+export function stageVisits(application: Application, now: Date = new Date()): StageVisit[] {
+  const cutoff = now.toISOString()
+  const visits: StageVisit[] = []
+  for (const event of application.events) {
+    if (event.at > cutoff) continue
+    if (event.kind === 'status') {
+      visits.push({ statusId: event.statusId, since: event.at, events: [], current: false })
+      continue
+    }
+    const visit = visits.findLast((item) => item.statusId === event.statusId)
+    if (visit) visit.events.push(event)
+    else visits.push({ statusId: event.statusId, since: event.at, events: [event], current: false })
+  }
+  let current = visits.findLastIndex((visit) => visit.statusId === application.statusId)
+  if (current < 0) {
+    visits.push({ statusId: application.statusId, since: application.updatedAt || application.createdAt, events: [], current: false })
+    current = visits.length - 1
+  }
+  visits[current].current = true
+  return visits
+}
+
+/**
+ * Open steps still ahead in the pipeline: after the current one, not visited yet. None once the
+ * process is closed (offer, rejected, withdrawn).
+ */
+export function stepsAhead(application: Application, statuses: ApplicationStatus[], visits: StageVisit[]): ApplicationStatus[] {
+  const index = statuses.findIndex((status) => status.id === application.statusId)
+  const current = statuses[index]
+  if (!current || (current.kind !== 'active' && current.kind !== 'considering')) return []
+  const visited = new Set(visits.map((visit) => visit.statusId))
+  return statuses.slice(index + 1).filter((status) => status.kind === 'active' && !visited.has(status.id))
+}
+
 export function updateApplication(
   application: Application,
   patch: Partial<Pick<Application, 'company' | 'title' | 'url' | 'posting' | 'location' | 'appliedOn' | 'attachment' | 'extra'>>,
@@ -215,8 +408,8 @@ export function updateApplication(
 const statusPalette = ['#0969da', '#8250df', '#bf8700', '#bc4c00', '#1b7c83', '#bf3989', '#1a7f37', '#6e7781']
 
 /**
- * Adds a step to the pipeline. Open steps go after the last open one (before offer, rejected…),
- * closing steps go at the end. Picks a color not used yet when possible.
+ * Adds a step to the pipeline. Considering steps go first, open steps after the last open one
+ * (before offer, rejected…), closing steps at the end. Picks a color not used yet when possible.
  */
 export function addStatus(
   statuses: ApplicationStatus[],
@@ -226,10 +419,10 @@ export function addStatus(
   const used = new Set(statuses.map((status) => status.color.toLowerCase()))
   const color = statusPalette.find((candidate) => !used.has(candidate)) ?? statusPalette[statuses.length % statusPalette.length]
   const status: ApplicationStatus = { id: crypto.randomUUID(), name: name.trim() || 'Nuevo estado', color, kind }
-  if (kind !== 'active') return { statuses: [...statuses, status], status }
+  if (kind !== 'active' && kind !== 'considering') return { statuses: [...statuses, status], status }
   let insertAt = 0
   statuses.forEach((item, index) => {
-    if (item.kind === 'active') insertAt = index + 1
+    if (item.kind === kind || (kind === 'active' && item.kind === 'considering')) insertAt = index + 1
   })
   return { statuses: [...statuses.slice(0, insertAt), status, ...statuses.slice(insertAt)], status }
 }
@@ -521,7 +714,7 @@ const statusKeys = ['id', 'name', 'color', 'kind']
 const applicationKeys = [
   'id', 'company', 'title', 'url', 'postingKey', 'posting', 'location', 'appliedOn', 'statusId', 'attachment', 'events', 'createdAt', 'updatedAt',
 ]
-const eventKeys = ['id', 'at', 'kind', 'statusId', 'text']
+const eventKeys = ['id', 'at', 'kind', 'statusId', 'text', 'debrief']
 
 export function readAttachment(value: unknown): ApplicationAttachment | null {
   if (!isRecord(value)) return null
@@ -538,7 +731,27 @@ function readEvent(value: unknown): ApplicationEvent[] {
   if (!isRecord(value) || typeof value.id !== 'string') return []
   const kind = readString(value.kind).trim()
   if (!kind) return []
-  return [withExtra({ id: value.id, at: readString(value.at), kind, statusId: readString(value.statusId), text: readString(value.text) }, readExtra(value, eventKeys))]
+  const debrief = readDebrief(value.debrief)
+  const event: ApplicationEvent = { id: value.id, at: readString(value.at), kind, statusId: readString(value.statusId), text: readString(value.text) }
+  return [withExtra(debrief ? { ...event, debrief } : event, readExtra(value, eventKeys))]
+}
+
+export function readDebrief(value: unknown): Debrief | undefined {
+  if (!isRecord(value)) return undefined
+  const debrief: Debrief = { ...emptyDebrief(), rating: readRating(value.rating) }
+  for (const key of debriefLists) debrief[key] = cleanList(value[key])
+  return debrief
+}
+
+function readRating(value: unknown): number | null {
+  const rating = typeof value === 'string' ? Number(value) : value
+  return typeof rating === 'number' && Number.isFinite(rating) ? Math.min(5, Math.max(1, Math.round(rating))) : null
+}
+
+/** Strings, trimmed, without blanks. A single string becomes one item per line. */
+function cleanList(value: unknown): string[] {
+  const items = typeof value === 'string' ? value.split('\n') : Array.isArray(value) ? value : []
+  return items.flatMap((item) => (typeof item === 'string' && item.trim() ? [item.trim()] : []))
 }
 
 function readString(value: unknown): string {

@@ -33,15 +33,16 @@ describe('reader version fidelity', () => {
 
 describe('actual submissions', () => {
   it('records the exact version independently from future builds, survives storage and is idempotent', () => {
-    const doc = sampleDocument()
-    const application = doc.applications.find((item) => item.company === 'Globex')!
+    const base = sampleDocument()
+    const created = createApplication({ company: 'NewCo', title: 'Engineer' }, base.applicationStatuses)
+    const doc = { ...base, applications: [...base.applications, created] }
     const sent = { cvId: doc.cvs[0].id, versionId: 'v-1', sentOn: '2026-11-27' }
-    const recorded = recordSubmission(doc, application.id, sent)
-    expect(recorded.applications.find((item) => item.id === application.id)).toMatchObject({ statusId: 'sent', appliedOn: '2026-11-27' })
-    expect(recordSubmission(recorded, application.id, sent)).toBe(recorded)
+    const recorded = recordSubmission(doc, created.id, sent)
+    expect(recorded.applications.find((item) => item.id === created.id)).toMatchObject({ statusId: 'sent', appliedOn: '2026-11-27' })
+    expect(recordSubmission(recorded, created.id, sent)).toBe(recorded)
     const rebuilt = buildCvVersion(recorded, sent.cvId).document
     const roundtrip = fromTables(toTables(rebuilt))
-    expect(submissions(roundtrip.applications.find((item) => item.id === application.id)!)).toEqual([sent])
+    expect(submissions(roundtrip.applications.find((item) => item.id === created.id)!)).toEqual([sent])
     expect(roundtrip.cvs[0].versions.at(-1)!.id).not.toBe(sent.versionId)
   })
 

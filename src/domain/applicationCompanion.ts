@@ -27,6 +27,7 @@ export function partitionPipeline(statuses: ApplicationStatus[]): PipelinePartit
   const journey: ApplicationStatus[] = []
   const closing: ApplicationStatus[] = []
   for (const status of statuses) {
+    if (status.kind === 'considering') continue
     if (status.kind === 'rejected' || status.kind === 'withdrawn') closing.push(status)
     else journey.push(status)
   }

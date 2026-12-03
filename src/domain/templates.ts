@@ -1,5 +1,6 @@
 export const templateIds = [
   'classic',
+  'modern',
   'timeline',
   'sidebar',
   'harvard',
@@ -45,6 +46,16 @@ export const templates: TemplateMeta[] = [
     atsSafe: true,
     accent: '#18181b',
     tags: ['ATS', 'Clásico', 'Universal'],
+  },
+  {
+    id: 'modern',
+    name: 'Moderna',
+    detail: 'Una columna, nombre a la izquierda y color',
+    category: 'moderno',
+    layout: 'single',
+    atsSafe: true,
+    accent: '#1d4ed8',
+    tags: ['ATS', 'Color', 'Moderno'],
   },
   {
     id: 'timeline',
@@ -214,6 +225,11 @@ export function isTemplateId(value: unknown): value is TemplateId {
 
 export function templateMeta(id: TemplateId): TemplateMeta {
   return templates.find((template) => template.id === id) ?? templates[0]
+}
+
+/** Single-column layouts: screening software (ATS) reads them in order. */
+export function isSingleColumn(id: TemplateId) {
+  return templateMeta(id).layout === 'single'
 }
 
 export function templateName(id: TemplateId) {

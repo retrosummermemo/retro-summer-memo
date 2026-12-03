@@ -32,11 +32,12 @@ import {
   type SnapshotBlock,
   type TextEntry,
 } from './model'
-import { defaultFont, defaultFontSize, defaultMargin, isFontId, isFontSize, isLineSpacing, isMarginId, isPageSize } from './fonts'
+import { defaultFont, defaultFontSize, defaultMargin, isAccentColor, isFontId, isFontSize, isLineSpacing, isMarginId, isPageSize } from './fonts'
 import { readExperiences, type Experience } from './experiences'
 import { readExtra, withExtra } from './extra'
 import { readApplications, readApplicationStatuses, withReferencedStatuses } from './applications'
 import { parsePersonalSite } from './personalSite'
+import { readCompanies } from './companies'
 import { isTemplateId } from './templates'
 
 /**
@@ -78,6 +79,7 @@ export function parseDocument(value: unknown): ResumeDocument {
     applications,
     applicationStatuses: withReferencedStatuses(pipeline, applications),
     personalSite: parsePersonalSite(value.personalSite),
+    companies: readCompanies(value.companies),
   }
 }
 
@@ -114,7 +116,9 @@ function cloneGraph(nodes: ResumeNode[]): ResumeNode[] {
   return structuredClone(nodes).map((node) => ({ ...node, selected: false }))
 }
 
-export function readStyle(value: Record<string, unknown>): Pick<Cv, 'fontId' | 'fontSize' | 'lineHeight' | 'marginId' | 'pageSize' | 'skillsFormat'> {
+export function readStyle(
+  value: Record<string, unknown>,
+): Pick<Cv, 'fontId' | 'fontSize' | 'lineHeight' | 'marginId' | 'pageSize' | 'skillsFormat' | 'accentColor' | 'sectionOrder'> {
   const templateId = isTemplateId(value.templateId) ? value.templateId : 'classic'
   return {
     fontId: isFontId(value.fontId) ? value.fontId : defaultFont(templateId),
@@ -123,6 +127,16 @@ export function readStyle(value: Record<string, unknown>): Pick<Cv, 'fontId' | '
     marginId: isMarginId(value.marginId) ? value.marginId : defaultMargin(templateId),
     pageSize: isPageSize(value.pageSize) ? value.pageSize : 'letter',
     ...(value.skillsFormat === 'list' || value.skillsFormat === 'comma' ? { skillsFormat: value.skillsFormat } : {}),
+    ...(isAccentColor(value.accentColor) ? { accentColor: value.accentColor.toLowerCase() } : {}),
+    ...(Array.isArray(value.sectionOrder) ? { sectionOrder: [...new Set(value.sectionOrder.filter((id): id is string => typeof id === 'string' && id !== ''))] } : {}),
+  }
+}
+
+/** Which application a CV was made for and which CV it was copied from, when stored. */
+export function readOwner(value: Record<string, unknown>): Pick<Cv, 'applicationId' | 'basedOn'> {
+  return {
+    ...(typeof value.applicationId === 'string' && value.applicationId ? { applicationId: value.applicationId } : {}),
+    ...(typeof value.basedOn === 'string' && value.basedOn ? { basedOn: value.basedOn } : {}),
   }
 }
 
@@ -151,7 +165,8 @@ function legacyCv(value: Record<string, unknown>): DraftCv {
 
 const cvKeys = [
   'id', 'title', 'position', 'company', 'posting', 'summary', 'templateId', 'fontId', 'fontSize', 'lineHeight',
-  'marginId', 'pageSize', 'skillsFormat', 'enabledSections', 'versions', 'nodes', 'edges', 'graph',
+  'marginId', 'pageSize', 'skillsFormat', 'accentColor', 'sectionOrder', 'enabledSections', 'versions', 'nodes', 'edges', 'graph',
+  'applicationId', 'basedOn',
 ]
 
 function parseCv(value: unknown): DraftCv[] {
@@ -169,6 +184,7 @@ function parseCv(value: unknown): DraftCv[] {
       ...readStyle(value),
       enabledSections: readEnabled(value.enabledSections),
       versions,
+      ...readOwner(value),
     }, readExtra(value, cvKeys)),
     graph: readStoredGraph(value),
   }]

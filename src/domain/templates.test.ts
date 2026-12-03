@@ -15,10 +15,10 @@ import {
 } from './templates'
 
 describe('CV templates catalog', () => {
-  it('exposes 17 unique templates (3 original + 14 added) with valid defaults', () => {
-    expect(templateIds).toHaveLength(17)
-    expect(templates).toHaveLength(17)
-    expect(new Set(templates.map((item) => item.id)).size).toBe(17)
+  it('exposes 18 unique templates with valid defaults', () => {
+    expect(templateIds).toHaveLength(18)
+    expect(templates).toHaveLength(18)
+    expect(new Set(templates.map((item) => item.id)).size).toBe(18)
 
     for (const id of templateIds) {
       expect(isTemplateId(id)).toBe(true)

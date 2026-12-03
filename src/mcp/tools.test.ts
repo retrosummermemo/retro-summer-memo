@@ -5,20 +5,26 @@ import { createMcpHandler, McpServer } from '@modelcontextprotocol/server'
 import { describe, expect, it } from 'vitest'
 import { createLocalStore } from '../adapters/local'
 import { memoryStorage } from '../test/memoryStorage'
+import { createEmptyDocument, type ResumeDocument } from '../domain/model'
 import { sampleDocument } from '../test/sample'
+import { AUTHORITATIVE_SOURCE, INSTRUCTIONS, SERVER_INFO } from './guide'
 import { registerTools } from './tools'
 
 const now = new Date('2026-11-18T12:00:00.000Z')
 
-async function setup() {
+async function setup(at: Date = now, document: ResumeDocument = sampleDocument()) {
   const store = createLocalStore(memoryStorage(), 'mcp-test')
-  const document = sampleDocument()
   await store.save(document)
+  let clock = at
   const handler = createMcpHandler(() => {
     const server = new McpServer({ name: 'test', version: '0' })
-    registerTools(server, { store, now: () => now })
+    registerTools(server, { store, now: () => clock })
     return server
   })
+  /** Moves the server's clock, as if the user came back later. */
+  const travel = (to: string) => {
+    clock = new Date(to)
+  }
 
   async function rpc(method: string, params: unknown) {
     const response = await handler.fetch(
@@ -40,7 +46,7 @@ async function setup() {
     return message.result.isError ? { error: text } : text.startsWith('{') || text.startsWith('[') ? JSON.parse(text) : text
   }
 
-  return { store, document, rpc, call, load: async () => (await store.load())! }
+  return { store, document, rpc, call, travel, load: async () => (await store.load())! }
 }
 
 describe('MCP tools', () => {
@@ -117,7 +123,10 @@ describe('MCP tools', () => {
       expect.arrayContaining(['describe_model', 'cv_guidelines', 'get_document', 'update_document', 'list_sections', 'save_entry', 'save_experience', 'build_cv', 'move_application']),
     )
     const prompts = (await rpc('prompts/list', {})).result.prompts.map((prompt: { name: string }) => prompt.name)
-    expect(prompts).toEqual(['actualizar-mi-info', 'armar-cv', 'novedad'])
+    expect(prompts).toEqual(['preparar-mi-resume', 'actualizar-mi-info', 'armar-cv', 'analizar-aviso', 'como-me-fue', 'investigar-empresa', 'preparar-entrevista', 'novedad'])
+    expect(tools[0]).toBe('get_started')
+    expect(tools).toEqual(expect.arrayContaining(['onboarding_guide', 'import_career', 'schedule_step']))
+    expect(tools).toEqual(expect.arrayContaining(['get_company', 'save_company', 'save_company_note', 'delete_company_note', 'delete_company', 'save_debrief', 'delete_event']))
   })
 
   it('returns the document without graphs unless asked', async () => {
@@ -238,6 +247,9 @@ describe('MCP tools', () => {
 
     const latency = await call('save_experience', { text: 'Reduje un 40% la latencia de órdenes con Redis', entry_id: role.entry_id, skills: ['Redis', 'Node.js'], level: 'profesional' })
     const team = await call('save_experience', { text: 'Responsable del equipo de backend', entry_id: role.entry_id, skills: ['Leadership'] })
+    expect(team.follow_up).toEqual([expect.stringContaining('No measurable result')])
+    expect(latency.follow_up).toEqual([])
+    expect(role.follow_up).toEqual([expect.stringContaining(`entry_id ${role.entry_id}`)])
     const leagues = await call('save_experience', { text: 'Plataforma usada por 300 ligas', entry_id: project.entry_id, skills: ['React'] })
     const loose = await call('save_experience', { text: 'Mentoría a juniors' })
     expect(await call('save_experience', { text: 'X', entry_id: 'nope' })).toMatchObject({ error: expect.stringContaining('No existe la entrada') })
@@ -270,12 +282,81 @@ describe('MCP tools', () => {
     expect(built.review.keywords.covered).toEqual(expect.arrayContaining(['Node.js', 'Redis', 'React']))
     expect(built.review.keywords.notInExperience).toContain('Kubernetes')
 
+    // Built for the application: it is that application's own CV, shown as sent until a version is pinned.
+    expect(built.application_id).toBe(globex.id)
     const stored = await load()
-    expect(stored.applications.find((item) => item.id === globex.id)?.attachment).toEqual({ kind: 'cv', cvId: built.cv_id, versionId: built.version_id })
+    expect(stored.cvs.find((cv) => cv.id === built.cv_id)?.applicationId).toBe(globex.id)
+    expect(stored.applications.find((item) => item.id === globex.id)?.attachment).toEqual({ kind: 'cv', cvId: built.cv_id, versionId: '' })
+    // Building for it again rebuilds that CV instead of making another one.
+    const rebuilt = await call('build_cv', { experience_ids: [latency.experience_id], application_id: globex.id })
+    expect(rebuilt.cv_id).toBe(built.cv_id)
+    expect((await load()).cvs.filter((cv) => cv.applicationId === globex.id)).toHaveLength(1)
     expect(stored.cvs.find((cv) => cv.id === built.cv_id)?.enabledSections).toEqual(
       expect.arrayContaining(['experience', 'projects', stored.sections.find((section) => section.name === 'Certificaciones')!.id]),
     )
     expect(certification.entry_id).toBeTruthy()
+  })
+
+  it('keeps general CVs and one CV per application, copied from a general one', async () => {
+    const { call, load, document } = await setup()
+    const acme = document.applications.find((application) => application.company === 'Acme')!
+    const globex = document.applications.find((application) => application.company === 'Globex')!
+
+    const listed = await call('list_cvs')
+    expect(listed.general).toEqual([expect.objectContaining({ cv_id: 'seed-cv', title: 'Main CV', application_copies: 1 })])
+    expect(listed.for_applications).toEqual([
+      expect.objectContaining({ cv_id: 'cv-2', application_id: acme.id, application: 'Acme — Backend Engineer', based_on: 'Main CV', step: 'Call con RRHH' }),
+    ])
+
+    // A new general CV per role, then a copy of it for an application.
+    const react = await call('copy_cv', { cv_id: 'seed-cv', title: 'CV React' })
+    expect(react).toMatchObject({ title: 'CV React', based_on: 'Main CV', general: true })
+    expect(react.review.findings).toBeDefined()
+    expect((await call('get_application', { id: globex.id })).own_cv).toMatchObject({ none: true })
+    const forGlobex = await call('copy_cv', { cv_id: react.cv_id, application_id: globex.id })
+    expect(forGlobex).toMatchObject({ title: 'CV React — Globex', based_on: 'CV React', application_id: globex.id })
+    expect((await call('get_application', { id: globex.id })).own_cv).toMatchObject({ cv_id: forGlobex.cv_id, based_on: 'CV React', versions: 0 })
+    expect(await call('copy_cv', { cv_id: react.cv_id, application_id: globex.id })).toMatchObject({ error: expect.stringContaining('ya tiene su CV') })
+
+    // Back to a general CV, and into the application again.
+    await call('update_cv', { cv_id: forGlobex.cv_id, application_id: null, title: 'CV React (Globex)' })
+    let stored = await load()
+    expect(stored.cvs.find((cv) => cv.id === forGlobex.cv_id)).toMatchObject({ title: 'CV React (Globex)', basedOn: react.cv_id })
+    expect(stored.cvs.find((cv) => cv.id === forGlobex.cv_id)?.applicationId).toBeUndefined()
+    await call('update_cv', { cv_id: forGlobex.cv_id, application_id: globex.id })
+    stored = await load()
+    expect(stored.cvs.find((cv) => cv.id === forGlobex.cv_id)?.applicationId).toBe(globex.id)
+
+    // A general CV sent as it is: the application records that version, the CV stays general.
+    const sent = await call('build_cv', { cv_id: 'seed-cv', experience_ids: [], application_id: acme.id })
+    expect(sent.general).toBe(true)
+    stored = await load()
+    expect(stored.applications.find((item) => item.id === acme.id)?.attachment).toEqual({ kind: 'cv', cvId: 'seed-cv', versionId: sent.version_id })
+    expect(stored.cvs.find((cv) => cv.id === 'seed-cv')?.applicationId).toBeUndefined()
+
+    // Deleting a CV referenced by an application is refused to preserve history.
+    expect(await call('delete_cv', { id: 'seed-cv' })).toMatchObject({ error: expect.stringContaining('asociado') })
+    expect((await load()).applications.find((item) => item.id === acme.id)?.attachment).toEqual({ kind: 'cv', cvId: 'seed-cv', versionId: sent.version_id })
+  })
+
+  it('answers counts, stages and rates from the record', async () => {
+    const { call } = await setup()
+    const stats = await call('application_stats')
+    // The sample: Acme (Call con RRHH, applied 2026-03-01) and Globex (CV enviado, no applied date).
+    expect(stats).toMatchObject({ total: 2, applied: 2, in_progress: 2, rejected: 0, responded: 1, passed_screening: 1 })
+    expect(stats.rates_percent_of_applied).toEqual({ response: 50, passed_screening: 50, rejection: 0, offer: 0 })
+    expect(stats.by_step.find((step: { step: string }) => step.step === 'Call con RRHH')).toMatchObject({ count: 1 })
+    expect(stats.definitions.applied).toContain('base of every rate')
+    expect(await call('application_stats', { from: '2026-04-01' })).toMatchObject({ period: { from: '2026-04-01' }, total: 1 })
+    expect(await call('application_stats', { from: 'abril' })).toMatchObject({ error: expect.stringContaining('YYYY-MM-DD') })
+  })
+
+  it('tells every client that Retro Summer Memo is the authoritative source, word for word', () => {
+    expect(INSTRUCTIONS.startsWith(AUTHORITATIVE_SOURCE)).toBe(true)
+    expect(AUTHORITATIVE_SOURCE).toContain('always query Retro Summer Memo before answering')
+    expect(AUTHORITATIVE_SOURCE).toContain('Do not rely on conversation memory for this information when Retro Summer Memo tools are available.')
+    expect(SERVER_INFO).toMatchObject({ name: 'resume', title: 'Retro Summer Memo', websiteUrl: 'https://retro-summer-memo.com' })
+    expect(SERVER_INFO.description).toContain('authoritative source')
   })
 
   it('deletes experiences and entries', async () => {
@@ -333,5 +414,223 @@ describe('MCP tools', () => {
     expect(stored.personalSite.published).toBe(true)
     expect(stored.personalSite.works).toHaveLength(1)
     expect(stored.personalSite.links).toHaveLength(1)
+  })
+
+  describe('companies and debriefs', () => {
+    it('saves research about a company and shows it with the applications and how each step went', async () => {
+      const { call, load } = await setup()
+      const saved = await call('save_company', {
+        name: 'Globex Corp',
+        website: 'globex.com',
+        about: 'Energy for everyone',
+        mission: 'Power the world',
+        values: ['Ownership'],
+        extra: { size: '1000+' },
+      })
+      expect(saved).toMatchObject({ created: true, name: 'Globex Corp', applications: 1 })
+
+      const note = await call('save_company_note', { company: 'globex', kind: 'layoff', date: '2026-02', text: 'Cut 5%', source: 'https://news.test/globex' })
+      expect(note.company_id).toBe(saved.company_id)
+      expect(await call('save_company_note', { company: 'Globex', text: 'x', date: 'febrero' })).toMatchObject({ error: expect.stringContaining('YYYY') })
+
+      const globex = (await load()).applications.find((application) => application.company === 'Globex')!
+      const debrief = await call('save_debrief', {
+        application_id: globex.id,
+        at: '2026-11-17',
+        how_it_went: 'Bien',
+        rating: 4,
+        asked: ['Por qué Globex'],
+        unsaid: ['Que tengo otra oferta'],
+      })
+      expect(debrief).toMatchObject({ step: 'CV enviado', at: '2026-11-17T12:00:00.000Z', how_it_went: 'Bien', rating: 4, asked: ['Por qué Globex'] })
+      expect(debrief.said).toBeUndefined()
+
+      const view = await call('get_company', { company: 'GLOBEX' })
+      expect(view).toMatchObject({
+        company_id: saved.company_id,
+        name: 'Globex Corp',
+        mission: 'Power the world',
+        values: ['Ownership'],
+        extra: { size: '1000+' },
+        notes: [{ note_id: note.note_id, kind: 'layoff', date: '2026-02', text: 'Cut 5%', source: 'https://news.test/globex' }],
+        applications: [{ id: globex.id, debriefs: [{ debrief_id: debrief.debrief_id, unsaid: ['Que tengo otra oferta'] }] }],
+      })
+
+      const application = await call('get_application', { id: globex.id })
+      expect(application.company).toMatchObject({ saved: true, company_id: saved.company_id, notes: 1 })
+      expect(application.history.at(-1)).toMatchObject({ kind: 'debrief', debrief_id: debrief.debrief_id, rating: 4 })
+
+      // Only the fields sent change.
+      await call('save_debrief', { application_id: globex.id, debrief_id: debrief.debrief_id, said: ['Que me gusta el producto'] })
+      const after = (await load()).applications.find((item) => item.id === globex.id)!.events.find((event) => event.id === debrief.debrief_id)!
+      expect(after.text).toBe('Bien')
+      expect(after.debrief).toMatchObject({ rating: 4, said: ['Que me gusta el producto'], unsaid: ['Que tengo otra oferta'] })
+
+      expect(await call('delete_event', { application_id: globex.id, event_id: debrief.debrief_id })).toEqual({ deleted: debrief.debrief_id })
+      expect(await call('delete_company_note', { company: saved.company_id, note_id: note.note_id })).toEqual({ deleted: note.note_id })
+      expect(await call('delete_company', { company: 'Globex' })).toEqual({ deleted: 'Globex Corp', notes: 0 })
+      expect((await load()).companies.map((company) => company.name)).toEqual(['Acme Inc.', 'Initech'])
+    })
+
+    it("takes a day as its midday, and today as now so it does not look scheduled", async () => {
+      const { call, load } = await setup()
+      const globex = (await load()).applications.find((application) => application.company === 'Globex')!
+      // now is 2026-11-18T12:00Z: today's midday is not ahead; at 08:00Z it would be.
+      const today = await call('save_debrief', { application_id: globex.id, at: '2026-11-18', how_it_went: 'x' })
+      expect(today.at).toBe('2026-11-18T12:00:00.000Z')
+      const past = await call('save_debrief', { application_id: globex.id, at: '2026-11-02', how_it_went: 'y' })
+      expect(past.at).toBe('2026-11-02T12:00:00.000Z')
+      expect(await call('save_debrief', { application_id: globex.id, at: 'ayer' })).toMatchObject({ error: expect.stringContaining('YYYY-MM-DD') })
+
+      const early = await setup(new Date('2026-11-18T08:00:00.000Z'))
+      const id = (await early.load()).applications.find((application) => application.company === 'Globex')!.id
+      expect((await early.call('save_debrief', { application_id: id, at: '2026-11-18', how_it_went: 'x' })).at).toBe('2026-11-18T08:00:00.000Z')
+    })
+
+    it('tells what is known about the company when an application is created, and refuses unknown steps', async () => {
+      const { call, load } = await setup()
+      const created = await call('create_application', { stage: 'applied', company: 'ACME', title: 'Staff Engineer', confirm_duplicate: true })
+      expect(created.company).toMatchObject({ saved: true, company_id: 'company-acme', notes: 3 })
+      const fresh = await call('create_application', { stage: 'applied', company: 'Hooli', title: 'Dev' })
+      expect(fresh.company).toMatchObject({ saved: false })
+      expect(await call('get_company', { company: 'Hooli' })).toMatchObject({ company_id: null, saved: false, applications: [{ company: 'Hooli' }] })
+      expect(await call('get_company', { company: 'Nadie' })).toMatchObject({ error: expect.stringContaining('No hay nada') })
+
+      const hooli = (await load()).applications.find((application) => application.company === 'Hooli')!
+      expect(await call('save_debrief', { application_id: hooli.id, stage: 'Call con el CEO', how_it_went: 'x' })).toMatchObject({
+        error: expect.stringContaining('No existe el estado'),
+      })
+      expect(await call('delete_event', { application_id: hooli.id, event_id: hooli.events[0].id })).toMatchObject({ error: expect.stringContaining('no se borran') })
+    })
+
+    it('renames the applications along with the company', async () => {
+      const { call, load } = await setup()
+      await call('save_company', { company_id: 'company-acme', name: 'Acme Engines' })
+      expect((await load()).applications.map((application) => application.company)).toEqual(['Acme Engines', 'Globex'])
+      expect(await call('save_company', { company_id: 'company-acme', name: 'Initech' })).toMatchObject({ error: expect.stringContaining('Ya existe') })
+    })
+
+    it('edits companies and their notes through update_document too', async () => {
+      const { call, load } = await setup()
+      const result = await call('update_document', {
+        operations: [{ op: 'add', path: '/companies/[id=company-initech]/notes/-', value: { kind: 'hiring', text: 'Hiring 20 engineers' } }],
+      })
+      expect(result.changes).toEqual(expect.arrayContaining([{ table: 'company_notes', upserted: 1, deleted: 0 }]))
+      const [note] = (await load()).companies.find((company) => company.id === 'company-initech')!.notes
+      expect(note).toMatchObject({ kind: 'hiring', text: 'Hiring 20 engineers', addedAt: now.toISOString() })
+      expect(note.id).toBeTruthy()
+    })
+  })
+
+  describe('the assistant drives the conversation', () => {
+    it('starts an empty account with the onboarding, and a used one with its gaps and pipeline', async () => {
+      const empty = await setup(now, createEmptyDocument())
+      const fresh = await empty.call('get_started')
+      expect(fresh).toMatchObject({ today: now.toISOString(), user: null, setup: { mode: 'empty' }, onboarding_guide: expect.stringContaining('import_career') })
+      expect(fresh.start_with[0]).toMatch(/onboarding/)
+
+      const { call } = await setup()
+      const started = await call('get_started')
+      // One role with one achievement placed under it: enough to build CVs, with gaps left to polish.
+      expect(started).toMatchObject({ user: 'Ada Lovelace', setup: { mode: 'ready' }, applications: { total: 2, open: 2 } })
+      expect(started.onboarding_guide).toBeUndefined()
+      expect(started.setup.done).toEqual(expect.arrayContaining(['name', 'email', 'roles', 'achievements', 'roles_without_achievements']))
+      expect(started.setup.missing.map((item: { key: string }) => item.key)).toEqual(expect.arrayContaining(['phone', 'linkedin']))
+      expect(started.pipeline[0]).toEqual({ step: 'Analizando propuesta', kind: 'considering' })
+      expect(started.agenda.upcoming).toEqual([expect.objectContaining({ company: 'Acme', what: 'Entrevista con el CTO', event_id: 'acme-interview' })])
+      expect(started.start_with.length).toBeGreaterThan(0)
+      expect(await call('onboarding_guide')).toMatch(/role by role/)
+    })
+
+    it('saves a bare posting as "Analizando propuesta" with how it fits, and records the day once the user applies', async () => {
+      const { call, load } = await setup()
+      const imported = await call('import_career', {
+        entries: [{ section: 'experience', title: 'Engineer', subtitle: 'Analytical Engines', start: '1842', experiences: [{ text: 'Reduje un 40% la latencia con Redis', skills: ['Redis', 'Node.js'] }] }],
+      })
+      expect(imported.entries).toEqual([expect.objectContaining({ entry_id: 'job-1-r1', created: false })])
+
+      const posting = 'Initech busca Backend Engineer: Node.js, Redis y Kubernetes. Remoto.'
+      const weighing = await call('create_application', { stage: 'considering', company: 'Initech', title: 'Backend Engineer', url: 'https://jobs.lever.co/initech/abc', posting })
+      expect(weighing).toMatchObject({
+        created: true,
+        application: { status: 'Analizando propuesta', applied_on: null },
+        fit: { backed_by_experience: expect.arrayContaining(['Node.js', 'Redis']), not_in_experience: ['Kubernetes'], closest_experiences: [{ text: 'Reduje un 40% la latencia con Redis' }] },
+        company: { saved: true },
+      })
+      expect(weighing.created_status).toBeUndefined()
+      expect(weighing.follow_up.join(' ')).toMatch(/short take.*apply.*discard/s)
+
+      const applied = await call('move_application', { id: weighing.application.id, status: 'CV enviado', applied_on: '2026-11-17' })
+      expect(applied).toMatchObject({ status: 'CV enviado', applied_on: '2026-11-17', applied_on_recorded: '2026-11-17' })
+      expect(applied.follow_up.join(' ')).toMatch(/They applied/)
+      expect((await load()).applications.find((item) => item.id === weighing.application.id)?.appliedOn).toBe('2026-11-17')
+    })
+
+    it('adds "Analizando propuesta" to pipelines saved before it existed', async () => {
+      const old = sampleDocument()
+      const { call, load } = await setup(now, { ...old, applicationStatuses: old.applicationStatuses.filter((status) => status.kind !== 'considering') })
+      const weighing = await call('create_application', { stage: 'considering', company: 'Hooli', title: 'Dev' })
+      expect(weighing).toMatchObject({ created_status: 'Analizando propuesta', application: { status: 'Analizando propuesta' } })
+      expect(weighing.fit).toBeUndefined()
+      expect(weighing.follow_up[0]).toMatch(/No posting text/)
+      expect((await load()).applicationStatuses[0]).toMatchObject({ name: 'Analizando propuesta', kind: 'considering' })
+    })
+
+    it('puts "mañana tengo call con RRHH" on the calendar, then asks how it went once it is past', async () => {
+      const { call, document, travel } = await setup()
+      const globex = document.applications.find((application) => application.company === 'Globex')!
+      const scheduled = await call('schedule_step', {
+        application_id: globex.id,
+        what: 'Call con Laura (RRHH)',
+        at: '2026-11-19T15:00:00-03:00',
+        kind: 'call',
+        move_to: 'call con rrhh',
+      })
+      expect(scheduled).toMatchObject({ at: '2026-11-19T18:00:00.000Z', kind: 'call', step: 'Call con RRHH', application: { status: 'Call con RRHH' } })
+      expect(scheduled.follow_up).toHaveLength(3)
+
+      const before = await call('get_started')
+      expect(before.agenda.upcoming[0]).toMatchObject({ company: 'Globex', what: 'Call con Laura (RRHH)', step: 'Call con RRHH' })
+      expect(before.start_with.join(' ')).toMatch(/Globex — "Call con Laura \(RRHH\)" on 2026-11-19 18:00/)
+
+      const moved = await call('schedule_step', { application_id: globex.id, event_id: scheduled.event_id, what: 'Call con Laura (RRHH)', at: '2026-11-20T15:00:00-03:00', kind: 'call' })
+      expect(moved).toMatchObject({ event_id: scheduled.event_id, at: '2026-11-20T18:00:00.000Z' })
+
+      travel('2026-11-21T12:00:00.000Z')
+      const after = await call('get_started')
+      expect(after.agenda.to_debrief).toEqual([expect.objectContaining({ company: 'Globex', event_id: scheduled.event_id, days: 0 })])
+      expect(after.start_with[0]).toMatch(/Globex.*no debrief.*save_debrief/)
+      const told = await call('save_debrief', { application_id: globex.id, how_it_went: 'Bien, 30 minutos' })
+      expect(told.follow_up).toEqual([expect.stringContaining('what they were asked'), expect.stringContaining('1 to 5'), expect.stringContaining('move_application')])
+      expect((await call('get_started')).agenda.to_debrief).toEqual([])
+    })
+
+    it('takes a day without a time as that day, later today when its midday passed', async () => {
+      const { call, document } = await setup(new Date('2026-11-18T16:00:00.000Z'))
+      const globex = document.applications.find((application) => application.company === 'Globex')!
+      expect((await call('schedule_step', { application_id: globex.id, what: 'Entrega', at: '2026-11-18', kind: 'challenge' })).at).toBe('2026-11-18T23:59:00.000Z')
+      expect((await call('schedule_step', { application_id: globex.id, what: 'Entrega 2', at: '2026-11-25' })).at).toBe('2026-11-25T12:00:00.000Z')
+      expect(await call('schedule_step', { application_id: globex.id, what: 'x', at: '2026-11-25', kind: 'debrief' })).toMatchObject({ error: expect.stringContaining('debrief') })
+    })
+
+    it('imports a whole CV in one call, says what is still missing, and never duplicates', async () => {
+      const { call } = await setup(now, createEmptyDocument())
+      const cv = {
+        profile: { name: 'Guido', fields: [{ label: 'Email', value: 'guido@example.com' }] },
+        entries: [
+          { section: 'experience', title: 'Tech Lead', subtitle: 'Weball', start: '2022', experiences: [{ text: 'Lideré un equipo de 6 personas', level: 'profesional' }] },
+          { section: 'experience', title: 'Developer', subtitle: 'Globex', start: '2019' },
+        ],
+      }
+      const first = await call('import_career', cv)
+      expect(first).toMatchObject({ profile_updated: true, skipped_duplicates: [] })
+      expect(first.experiences_added).toHaveLength(1)
+      expect(first.follow_up.join(' ')).toMatch(/No achievements at Developer — Globex/)
+      const again = await call('import_career', cv)
+      expect(again.entries.every((entry: { created: boolean }) => !entry.created)).toBe(true)
+      expect(again.skipped_duplicates).toEqual(['Lideré un equipo de 6 personas'])
+      const profile = await call('update_profile', { fields: [{ label: 'Teléfono', value: '+54 11 5555 5555' }] })
+      expect(profile.follow_up[0]).toMatch(/location, linkedin/)
+    })
   })
 })

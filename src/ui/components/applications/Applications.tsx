@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type CSSProperties, type DragEvent } from 'react'
+import { useEffect, useMemo, useRef, useState, type CSSProperties, type DragEvent, type ReactNode } from 'react'
 import {
   STALE_DAYS,
   countByStatus,
@@ -18,9 +18,13 @@ import {
   type Application,
   type ApplicationStatus,
 } from '../../../domain/applications'
+import { companyOf, deleteCompany, deleteCompanyNote, saveCompany, saveCompanyNote, type Company } from '../../../domain/companies'
+import { shownCvOfApplication } from '../../../domain/cvLibrary'
 import type { Cv, ResumeDocument } from '../../../domain/model'
-import { formatDateTime, formatDay, relativeTime } from '../../format'
-import { ApplicationDetail } from './ApplicationDetail'
+import { formatDateTime, formatDay, relativeTime, todayYmd } from '../../format'
+import type { ApplicationTab } from '../../routes'
+import { CompanyLogo } from '../companies/CompanyLogo'
+import { ApplicationPage, type CompanyActions } from './ApplicationPage'
 import { ApplicationForm, type ApplicationFormValues } from './ApplicationForm'
 import { cvLabel } from './cvs'
 import { StatusSelect } from './StatusPill'
@@ -28,16 +32,20 @@ import { StatusEditor } from './StatusEditor'
 import { PromptHint } from '../assistant/PromptHint'
 import { prompts } from '../assistant/prompts'
 
-export type TrackerData = Pick<ResumeDocument, 'applications' | 'applicationStatuses'>
+export type TrackerData = Pick<ResumeDocument, 'applications' | 'applicationStatuses' | 'companies'>
 
 type ApplicationsProps = {
   applications: Application[]
   statuses: ApplicationStatus[]
+  companies: Company[]
   cvs: Cv[]
   onChange: (update: (current: TrackerData) => TrackerData) => void
-  onOpenCv: (cvId: string, versionId: string) => void
-  /** Opens the CV composer for this application; the new CV gets attached to it. */
-  onBuildCv: (application: Application) => void
+  /** The application open as a page (from the URL), and its tab. */
+  selectedId: string | null
+  tab: ApplicationTab
+  onSelect: (id: string | null, tab?: ApplicationTab) => void
+  /** The CV tab of an application: its CV in the editor, or how to make one. */
+  renderCv: (application: Application) => ReactNode
   /** Assistants connected through the MCP: the requests to make to them are suggested. */
   assistant?: { connected: boolean; onConnect: () => void }
 }
@@ -78,10 +86,9 @@ function loadQuery(): ApplicationQuery {
   return defaultQuery()
 }
 
-export function Applications({ applications, statuses, cvs, onChange, onOpenCv, onBuildCv, assistant }: ApplicationsProps) {
+export function Applications({ applications, statuses, companies, cvs, onChange, selectedId, tab, onSelect, renderCv, assistant }: ApplicationsProps) {
   const [query, setQuery] = useState<ApplicationQuery>(loadQuery)
   const [view, setView] = useState<ViewMode>(loadView)
-  const [selectedId, setSelectedId] = useState<string | null>(null)
   const [form, setForm] = useState<FormState>(null)
   const [editingStatuses, setEditingStatuses] = useState(false)
   const searchRef = useRef<HTMLInputElement>(null)
@@ -113,13 +120,13 @@ export function Applications({ applications, statuses, cvs, onChange, onOpenCv, 
       } else if (event.key === 'n') {
         event.preventDefault()
         setForm({ mode: 'new' })
-      } else if (event.key === 'Escape') {
-        setSelectedId(null)
+      } else if (event.key === 'Escape' && tab !== 'cv') {
+        onSelect(null)
       }
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [form, editingStatuses])
+  }, [form, editingStatuses, tab, onSelect])
 
   const now = useNow()
   const statusById = useMemo(() => new Map(statuses.map((status) => [status.id, status])), [statuses])
@@ -152,14 +159,41 @@ export function Applications({ applications, statuses, cvs, onChange, onOpenCv, 
     onChange((current) => ({
       ...current,
       applications: current.applications.map((application) =>
-        application.id === id ? moveApplication(application, statusId) : application,
+        application.id === id ? moveApplication(application, statusId, '', new Date(), { statuses: current.applicationStatuses, appliedOn: todayYmd() }) : application,
       ),
     }))
   }
 
   function remove(id: string) {
     onChange((current) => ({ ...current, applications: current.applications.filter((application) => application.id !== id) }))
-    setSelectedId(null)
+    onSelect(null)
+  }
+
+  /**
+   * Runs a company edit: first on what is on screen, to report a refusal (a rename onto another
+   * company…) instead of throwing inside a state update; then on the latest state.
+   */
+  function companyEdit(edit: (current: TrackerData) => TrackerData): string | null {
+    try {
+      edit({ applications, applicationStatuses: statuses, companies })
+    } catch (error) {
+      return error instanceof Error ? error.message : String(error)
+    }
+    onChange((current) => {
+      try {
+        return edit(current)
+      } catch {
+        return current
+      }
+    })
+    return null
+  }
+
+  const companyActions: CompanyActions = {
+    save: (input) => companyEdit((current) => saveCompany(current, input).document),
+    saveNote: (company, input) => companyEdit((current) => saveCompanyNote(current, company, input).document),
+    deleteNote: (companyId, noteId) => void companyEdit((current) => deleteCompanyNote(current, companyId, noteId)),
+    delete: (companyId) => void companyEdit((current) => deleteCompany(current, companyId)),
   }
 
   function submitForm(values: ApplicationFormValues, options: { buildCv: boolean }) {
@@ -181,8 +215,47 @@ export function Applications({ applications, statuses, cvs, onChange, onOpenCv, 
     const created = createApplication(values, statuses)
     onChange((current) => ({ ...current, applications: [created, ...current.applications] }))
     setForm(null)
-    setSelectedId(created.id)
-    if (options.buildCv) onBuildCv(created)
+    onSelect(created.id, options.buildCv ? 'cv' : 'process')
+  }
+
+  if (selected) {
+    return (
+      <div className={tab === 'cv' ? 'home tracker is-cv' : 'home tracker'}>
+        <ApplicationPage
+          key={selected.id}
+          application={selected}
+          applications={applications}
+          statuses={statuses}
+          companies={companies}
+          cvs={cvs}
+          now={now}
+          onChange={replace}
+          company={companyActions}
+          onDelete={() => remove(selected.id)}
+          onEdit={() => setForm({ mode: 'edit', id: selected.id })}
+          onClose={() => onSelect(null)}
+          onSelect={(id) => onSelect(id)}
+          tab={tab}
+          onTab={(next) => onSelect(selected.id, next)}
+          cvTab={tab === 'cv' ? renderCv(selected) : null}
+          assistant={assistant}
+        />
+        {form ? (
+          <ApplicationForm
+            initial={editing}
+            applications={applications}
+            statuses={statuses}
+            cvs={cvs}
+            onSubmit={submitForm}
+            onCancel={() => setForm(null)}
+            onOpen={(id) => {
+              setForm(null)
+              onSelect(id)
+            }}
+          />
+        ) : null}
+      </div>
+    )
   }
 
   return (
@@ -289,7 +362,7 @@ export function Applications({ applications, statuses, cvs, onChange, onOpenCv, 
             ) : null}
           </div>
 
-          <div className={selected ? 'tracker-body has-detail' : 'tracker-body'}>
+          <div className="tracker-body">
             <div className="tracker-results">
               {visible.length === 0 ? (
                 <p className="tracker-none">
@@ -303,10 +376,11 @@ export function Applications({ applications, statuses, cvs, onChange, onOpenCv, 
                   applications={visible}
                   statuses={statuses}
                   statusById={statusById}
+                  companies={companies}
                   cvs={cvs}
                   selectedId={selectedId}
                   now={now}
-                  onSelect={setSelectedId}
+                  onSelect={(id) => onSelect(id)}
                   onMove={move}
                 />
               ) : (
@@ -316,33 +390,17 @@ export function Applications({ applications, statuses, cvs, onChange, onOpenCv, 
                     (status) =>
                       (query.statusIds.length === 0 || query.statusIds.includes(status.id)) &&
                       (query.scope === 'all' ||
-                        (query.scope === 'open') === (status.kind === 'active' || status.kind === 'offer')),
+                        (query.scope === 'open') === (status.kind !== 'rejected' && status.kind !== 'withdrawn')),
                   )}
                   statusById={statusById}
+                  companies={companies}
                   selectedId={selectedId}
                   now={now}
-                  onSelect={setSelectedId}
+                  onSelect={(id) => onSelect(id)}
                   onMove={move}
                 />
               )}
             </div>
-            {selected ? (
-              <ApplicationDetail
-                key={selected.id}
-                application={selected}
-                applications={applications}
-                statuses={statuses}
-                cvs={cvs}
-                onChange={replace}
-                onDelete={() => remove(selected.id)}
-                onEdit={() => setForm({ mode: 'edit', id: selected.id })}
-                onClose={() => setSelectedId(null)}
-                onSelect={setSelectedId}
-                onOpenCv={onOpenCv}
-                onBuildCv={() => onBuildCv(selected)}
-                assistant={assistant}
-              />
-            ) : null}
           </div>
         </>
       )}
@@ -357,7 +415,7 @@ export function Applications({ applications, statuses, cvs, onChange, onOpenCv, 
           onCancel={() => setForm(null)}
           onOpen={(id) => {
             setForm(null)
-            setSelectedId(id)
+            onSelect(id)
           }}
         />
       ) : null}
@@ -389,6 +447,7 @@ function useNow(): Date {
 type ResultsProps = {
   applications: Application[]
   statusById: Map<string, ApplicationStatus>
+  companies: Company[]
   selectedId: string | null
   now: Date
   onSelect: (id: string) => void
@@ -416,13 +475,13 @@ function ApplicationList({
   applications,
   statuses,
   statusById,
+  companies,
   cvs,
   selectedId,
   now,
   onSelect,
   onMove,
 }: ResultsProps & { statuses: ApplicationStatus[]; cvs: Cv[] }) {
-  const cvById = new Map(cvs.map((cv) => [cv.id, cv]))
   return (
     <table className="tracker-table">
       <thead>
@@ -437,7 +496,9 @@ function ApplicationList({
       <tbody>
         {applications.map((application) => {
           const on = application.appliedOn || application.createdAt
-          const cv = application.attachment?.kind === 'cv' ? cvById.get(application.attachment.cvId) : undefined
+          // A posting still being weighed has not been applied to yet.
+          const notYet = !application.appliedOn && statusById.get(application.statusId)?.kind === 'considering'
+          const cv = shownCvOfApplication({ cvs }, application)
           return (
             <tr
               key={application.id}
@@ -446,8 +507,11 @@ function ApplicationList({
             >
               <td>
                 <button type="button" className="tracker-row-main" onClick={() => onSelect(application.id)}>
-                  <strong>{application.company || 'Sin empresa'}</strong>
-                  <span>{application.title || 'Sin puesto'}</span>
+                  <CompanyLogo name={application.company} company={companyOf(companies, application)} size={32} />
+                  <span className="tracker-row-text">
+                    <strong>{application.company || 'Sin empresa'}</strong>
+                    <span>{application.title || 'Sin puesto'}</span>
+                  </span>
                 </button>
               </td>
               <td>
@@ -458,7 +522,13 @@ function ApplicationList({
                   onChange={(statusId) => onMove(application.id, statusId)}
                 />
               </td>
-              <td title={formatDay(on)}>{formatDay(on)}</td>
+              {notYet ? (
+                <td className="muted" title="Todavía no te postulaste">
+                  —
+                </td>
+              ) : (
+                <td title={formatDay(on)}>{formatDay(on)}</td>
+              )}
               <td>
                 <ActivityCell application={application} statusById={statusById} now={now} />
               </td>
@@ -479,7 +549,7 @@ function ApplicationList({
   )
 }
 
-function ApplicationBoard({ applications, statuses, statusById, selectedId, now, onSelect, onMove }: ResultsProps & { statuses: ApplicationStatus[] }) {
+function ApplicationBoard({ applications, statuses, statusById, companies, selectedId, now, onSelect, onMove }: ResultsProps & { statuses: ApplicationStatus[] }) {
   const [over, setOver] = useState<string | null>(null)
   const byStatus = new Map<string, Application[]>(statuses.map((status) => [status.id, []]))
   for (const application of applications) byStatus.get(application.statusId)?.push(application)
@@ -526,7 +596,10 @@ function ApplicationBoard({ applications, statuses, statusById, selectedId, now,
               }}
               onClick={() => onSelect(application.id)}
             >
-              <strong>{application.company || 'Sin empresa'}</strong>
+              <span className="tracker-card-company">
+                <CompanyLogo name={application.company} company={companyOf(companies, application)} size={20} />
+                <strong>{application.company || 'Sin empresa'}</strong>
+              </span>
               <span>{application.title || 'Sin puesto'}</span>
               <ActivityCell application={application} statusById={statusById} now={now} />
             </button>

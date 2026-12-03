@@ -1,0 +1,175 @@
+# Checks every pull request and push. A merge to main also deploys to production, in the order
+# that keeps each step compatible with the one before: database migrations, then the MCP function,
+# then the web app.
+#
+# Production needs, in the repository settings (Settings → Secrets and variables → Actions):
+#   secrets  SUPABASE_ACCESS_TOKEN  Supabase personal access token (supabase.com → Account → Access Tokens)
+#            VERCEL_TOKEN           Vercel token (vercel.com → Account Settings → Tokens)
+#   vars     SUPABASE_PROJECT_REF   attrxmtjyjzfgopfrgnk
+#            VERCEL_ORG_ID          orgId in .vercel/project.json
+#            VERCEL_PROJECT_ID      projectId in .vercel/project.json
+name: CI/CD
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  check:
+    name: Lint, tests and build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run lint
+      - run: npm test
+      - name: Build the app
+        run: npm run build
+      - name: Build the MCP function
+        run: npm run mcp:build
+
+  integration:
+    name: Migrations and tests on a real Supabase
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      # The local stack loads the functions too, and the MCP function's bundle is generated.
+      - name: Build the MCP function
+        run: npm run mcp:build
+      - name: Start Supabase (applies every migration)
+        run: npx supabase start -x imgproxy,logflare,vector,supavisor,studio
+      - name: Expose its URL and key to the tests
+        run: |
+          npx supabase status -o env > supabase.env
+          echo "VITE_SUPABASE_URL=$(grep '^API_URL=' supabase.env | cut -d'"' -f2)" >> "$GITHUB_ENV"
+          echo "VITE_SUPABASE_PUBLISHABLE_KEY=$(grep '^PUBLISHABLE_KEY=' supabase.env | cut -d'"' -f2)" >> "$GITHUB_ENV"
+      - name: Store, RLS and live changes
+        run: npm run test:integration -- --retry=1
+      - name: Serve the MCP function
+        run: |
+          npx supabase functions serve mcp > functions.log 2>&1 &
+          # Ready when it answers 200: while it boots, the gateway answers 502.
+          for attempt in $(seq 1 90); do
+            curl -sf -o /dev/null "$VITE_SUPABASE_URL/functions/v1/mcp/oauth-protected-resource" && exit 0
+            sleep 2
+          done
+          echo "::error::The MCP function did not start"
+          exit 1
+      - name: MCP end to end
+        run: npm run test:mcp -- --retry=1
+      - name: Function logs
+        if: failure()
+        run: cat functions.log || true
+
+  deploy:
+    name: Deploy to production
+    needs: [check, integration]
+    # A merge to main deploys. A manual run (Actions → CI/CD → Run workflow) deploys the branch it
+    # runs on: the way to try a change to this job before merging it.
+    if: (github.event_name == 'push' && github.ref == 'refs/heads/main') || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    environment:
+      name: production
+      url: https://retro-summer-memo.com
+    # One deploy at a time, and never cancel one halfway.
+    concurrency:
+      group: production
+      cancel-in-progress: false
+    env:
+      SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+      SUPABASE_PROJECT_REF: ${{ vars.SUPABASE_PROJECT_REF }}
+      VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+      VERCEL_ORG_ID: ${{ vars.VERCEL_ORG_ID }}
+      VERCEL_PROJECT_ID: ${{ vars.VERCEL_PROJECT_ID }}
+    steps:
+      - name: Check the configuration
+        run: |
+          missing=""
+          for name in SUPABASE_ACCESS_TOKEN SUPABASE_PROJECT_REF VERCEL_TOKEN VERCEL_ORG_ID VERCEL_PROJECT_ID; do
+            [ -n "${!name}" ] || missing="$missing $name"
+          done
+          if [ -n "$missing" ]; then
+            echo "::error::Missing in Settings → Secrets and variables → Actions:$missing"
+            exit 1
+          fi
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Database migrations
+        run: npx supabase db push --remote="$SUPABASE_PROJECT_REF" --skip-vault --yes
+      - name: MCP function
+        run: |
+          npm run mcp:build
+          npx supabase functions deploy mcp --no-verify-jwt --remote="$SUPABASE_PROJECT_REF" --yes
+      # Built on Vercel, where the production variables (VITE_SUPABASE_URL…) are: the CLI does not
+      # hand their values to `vercel pull` (it writes "[SENSITIVE]"), so a build here would ship
+      # without them. The build gets the domain only after checking it has them.
+      - name: Web app on Vercel
+        run: |
+          vercel="npx --yes vercel@66.2.0"
+          url=$($vercel deploy --prod --skip-domain --yes --token="$VERCEL_TOKEN")
+          echo "Built $url"
+          # `vercel curl` passes options it does not know to curl (`--token` included): the CLI
+          # takes the token from VERCEL_TOKEN instead, which this job sets.
+          page=$($vercel curl / --deployment "$url" --yes)
+          bundle=$(echo "$page" | grep -o 'assets/index-[A-Za-z0-9_-]*\.js' | head -1)
+          [ -n "$bundle" ] || { echo "::error::No app bundle in $url: not published"; exit 1; }
+          $vercel curl "/$bundle" --deployment "$url" --yes | grep -q "$SUPABASE_PROJECT_REF.supabase.co" || {
+            echo "::error::$url was built without its Supabase settings: not published"
+            exit 1
+          }
+          # Promoted through the REST API: `vercel promote` looks the user up and a team-scoped
+          # token gets "User not found".
+          api="https://api.vercel.com"
+          auth="Authorization: Bearer $VERCEL_TOKEN"
+          id=$(curl -fsS -H "$auth" "$api/v13/deployments/${url#https://}?teamId=$VERCEL_ORG_ID" | jq -r .id)
+          [ -n "$id" ] && [ "$id" != "null" ] || { echo "::error::Could not find the deployment $url"; exit 1; }
+          curl -fsS -X POST -H "$auth" "$api/v10/projects/$VERCEL_PROJECT_ID/promote/$id?teamId=$VERCEL_ORG_ID" -o /dev/null
+          echo "Promoting $id"
+          # Promotion is asynchronous: wait until the domain serves this build.
+          for attempt in $(seq 1 40); do
+            live=$(curl -fsS https://retro-summer-memo.com/ | grep -o 'assets/index-[A-Za-z0-9_-]*\.js' | head -1)
+            [ "$live" = "$bundle" ] && { echo "Live: $bundle"; exit 0; }
+            sleep 3
+          done
+          echo "::error::retro-summer-memo.com still serves $live, not $bundle"
+          exit 1
+      # Right after publishing, some CDN nodes still serve the previous page for a moment (whose
+      # bundle is gone: 404), so the checks retry for up to two minutes before failing.
+      - name: Smoke test
+        run: |
+          for attempt in $(seq 1 40); do
+            page=$(curl -fsS "https://retro-summer-memo.com/?check=$attempt" || true)
+            bundle=$(echo "$page" | grep -o 'assets/index-[A-Za-z0-9_-]*\.js' | head -1)
+            app=$([ -n "$bundle" ] && curl -fsS "https://retro-summer-memo.com/$bundle" | grep -c "$SUPABASE_PROJECT_REF.supabase.co" || true)
+            mcp=$(curl -s -o /dev/null -w '%{http_code}' -X POST https://retro-summer-memo.com/mcp -H 'content-type: application/json' -d '{}')
+            if [ "${app:-0}" -gt 0 ] && [ "$mcp" = "401" ]; then
+              echo "The app ($bundle) carries its Supabase settings and the MCP asks for sign-in."
+              exit 0
+            fi
+            sleep 3
+          done
+          echo "::error::After two minutes: app bundle '$bundle' with Supabase settings: ${app:-0}; MCP answered $mcp (expected 401)"
+          exit 1
