@@ -21,8 +21,9 @@ export function h(tag: string, attrs: Record<string, string | ((event: Event) =>
 }
 
 const baseStyle = `
-:root { color-scheme: light dark; --paper:#F5F2ED; --card:#FFFFFF; --ink:#26222B; --muted:#6E6574; --line:#E4DDD3; --plum:#534361; --apricot:#A65B49; --gold:#F8CE88; --chip:#F0E8DE; --ok:#3D7A57; }
-:root[data-theme="dark"] { --paper:#17151A; --card:#211E25; --ink:#F2EEE8; --muted:#A79FAE; --line:#3A3440; --plum:#C9B6DA; --apricot:#E9BDAB; --gold:#F8CE88; --chip:#2C2731; --ok:#8CC9A4; }
+:root { color-scheme: light; --paper:#F5F2ED; --card:#FFFFFF; --ink:#26222B; --muted:#6E6574; --line:#E4DDD3; --plum:#534361; --apricot:#A65B49; --gold:#F8CE88; --chip:#F0E8DE; --ok:#3D7A57; }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) { color-scheme: dark; --paper:#17151A; --card:#211E25; --ink:#F2EEE8; --muted:#A79FAE; --line:#3A3440; --plum:#C9B6DA; --apricot:#E9BDAB; --chip:#2C2731; --ok:#8CC9A4; } }
+:root[data-theme="dark"] { color-scheme: dark; --paper:#17151A; --card:#211E25; --ink:#F2EEE8; --muted:#A79FAE; --line:#3A3440; --plum:#C9B6DA; --apricot:#E9BDAB; --chip:#2C2731; --ok:#8CC9A4; }
 * { box-sizing: border-box; }
 html, body { margin: 0; background: transparent; color: var(--ink); font: 14px/1.45 ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
 button { font: inherit; cursor: pointer; border: 1px solid var(--line); background: var(--card); color: var(--ink); border-radius: 999px; padding: 6px 12px; }
