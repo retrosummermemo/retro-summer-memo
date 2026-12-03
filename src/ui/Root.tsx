@@ -6,6 +6,7 @@ import { hasReaderRoute, isLoginRoute, readerLink } from '../domain/readerRoute'
 import { createBackend, type Backend } from '../backend'
 import type { Session } from '../ports/auth'
 import type { DocumentStore } from '../ports/documentStore'
+import type { InboxStore } from '../ports/inbox'
 import App, { type AssistantAccess } from './App'
 import { LogoMark } from './components/brand/Brand'
 import { Landing } from './components/landing/Landing'
@@ -84,6 +85,7 @@ function AuthGate({ backend, workspace, login }: { backend: Backend; workspace: 
 
 function SignedIn({ backend, session, startedFromLogin }: { backend: Backend; session: Session; startedFromLogin: boolean }) {
   const [store] = useState(() => (backend.kind === 'supabase' ? backend.storeFor(session) : backend.store))
+  const [inbox] = useState(() => (backend.kind === 'supabase' ? backend.inboxFor(session) : backend.inbox))
 
   async function signOut() {
     await backend.auth.signOut()
@@ -96,6 +98,7 @@ function SignedIn({ backend, session, startedFromLogin }: { backend: Backend; se
   return (
     <DocumentGate
       store={store}
+      inbox={inbox}
       importFromBrowser={backend.kind === 'supabase'}
       account={{ email: session.email, onSignOut: signOut }}
       assistant={assistant}
@@ -108,12 +111,14 @@ type GateState = { status: 'loading' } | { status: 'ready'; opened: OpenedDocume
 
 function DocumentGate({
   store,
+  inbox,
   importFromBrowser = false,
   account,
   assistant,
   startedFromLogin = false,
 }: {
   store: DocumentStore
+  inbox?: InboxStore
   importFromBrowser?: boolean
   account?: ReaderAccount
   assistant?: AssistantAccess
@@ -162,6 +167,7 @@ function DocumentGate({
     <App
       initialDocument={state.opened.document}
       store={store}
+      inbox={inbox}
       account={account}
       notice={notice}
       assistant={assistant}

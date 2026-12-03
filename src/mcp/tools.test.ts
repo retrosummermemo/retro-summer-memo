@@ -123,7 +123,7 @@ describe('MCP tools', () => {
       expect.arrayContaining(['describe_model', 'cv_guidelines', 'get_document', 'update_document', 'list_sections', 'save_entry', 'save_experience', 'build_cv', 'move_application']),
     )
     const prompts = (await rpc('prompts/list', {})).result.prompts.map((prompt: { name: string }) => prompt.name)
-    expect(prompts).toEqual(['preparar-mi-resume', 'actualizar-mi-info', 'armar-cv', 'analizar-aviso', 'como-me-fue', 'investigar-empresa', 'preparar-entrevista', 'novedad'])
+    expect(prompts).toEqual(['preparar-mi-resume', 'actualizar-mi-memo', 'actualizar-mi-info', 'armar-cv', 'analizar-aviso', 'como-me-fue', 'investigar-empresa', 'preparar-entrevista', 'novedad'])
     expect(tools[0]).toBe('get_started')
     expect(tools).toEqual(expect.arrayContaining(['onboarding_guide', 'import_career', 'schedule_step']))
     expect(tools).toEqual(expect.arrayContaining(['get_company', 'save_company', 'save_company_note', 'delete_company_note', 'delete_company', 'save_debrief', 'delete_event']))

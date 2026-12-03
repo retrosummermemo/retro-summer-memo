@@ -84,6 +84,15 @@ Rules:
 
 export const MODEL_GUIDE = `# Retro Summer Memo: how the data fits together
 
+memo: the user's Memo, newest first                         (remember / resolve_memo / get_memo / review_memo / forget_memo / show_memo)
+  [{ memo_id, at, happened_on, kind, text, source, context, status: saved|pending|dismissed, filed }]
+  One fact per item, in the user's words. kind: achievement, project, interest, learning, role, education, skill, goal,
+  milestone, note (or any word). filed: where it went (section, entry, experience, profile keys). Pending facts keep
+  their plan until resolve_memo. remember creates sections and entries when needed and matches existing ones
+  (same name or same family: "Hobbies" = "Intereses", "Libros" = "Publicaciones").
+inbox: what the user uploaded in the app for you                                    (read_inbox / mark_inbox_read)
+  [{ id, kind: text|link|dictation|file, name, text, mime_type, download_url }]: load it into the Memo, then mark it read.
+
 profile: { name, fields: [{ id, label, value, kind: email|phone|text|link }], extra }        (get_profile / update_profile)
 
 sections: CV sections, each holding entries                                              (list_sections / save_section / delete_section)
@@ -196,6 +205,8 @@ Goal: enough real material to build strong, tailored CVs: every role with 3–6 
 plus contact details and studies. Make it feel like a conversation with a good recruiter, not a form.
 
 1. Start from what already exists (fastest, most complete)
+   - If they uploaded material in the app (get_started shows inbox.new_items), read_inbox first: it may already hold
+     their CVs, LinkedIn, notes and dictated stories. Load it all, then mark_inbox_read.
    - Ask for old CVs (PDF, Word, a photo), the LinkedIn profile as PDF (Más → Guardar en PDF), a portfolio or GitHub.
      Several CVs are better than one: each may hold achievements the others dropped.
    - Read them all and load everything in one import_career call: profile fields, every role, study and project, each with
@@ -220,5 +231,8 @@ plus contact details and studies. Make it feel like a conversation with a good r
    - Ask what they are looking for (roles, seniority, modality, salary range, industries to avoid) and keep it in the
      profile extra (update_profile extra: target_roles, modality, salary_expectation…).
    - Offer the next step: a CV for a posting they like, or to start tracking the processes they are already in.
+
+5. Show it
+   - show_memo draws what you loaded, right in the chat. Offer the first CV after that (build_cv, then show_cv).
 
 Never invent anything. Save as you go and tell the user briefly what you saved.`

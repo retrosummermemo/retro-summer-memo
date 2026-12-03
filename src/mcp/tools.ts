@@ -1894,6 +1894,18 @@ export function registerTools(server: McpServer, { store, inbox, now: clock = ()
   )
 
   server.registerPrompt(
+    'actualizar-mi-memo',
+    {
+      title: 'Actualizá mi Memo con lo que subí',
+      description: 'Lee lo que subiste en Retro Summer Memo (CVs, LinkedIn, notas, audios dictados, links) y lo carga en tu Memo.',
+    },
+    () =>
+      prompt(
+        'Usá Retro Summer Memo: leé lo que subí (read_inbox) y actualizá mi Memo con todo: trabajos, logros con números, proyectos, estudios e intereses. Antes de guardar contame en pocas líneas qué vas a cargar y preguntame lo que falte. No inventes nada. Al final mostrame mi Memo.',
+      ),
+  )
+
+  server.registerPrompt(
     'actualizar-mi-info',
     { title: 'Actualizá mi info', description: 'Carga tu perfil, trabajos, estudios y experiencias con lo que el asistente sabe de vos.' },
     () => prompt('Actualizá mi info en Retro Summer Memo con todo lo que sabés de mí. Antes de guardar, mostrame un resumen y preguntame lo que falte (fechas, cifras). No inventes nada.'),

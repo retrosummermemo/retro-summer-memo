@@ -61,6 +61,14 @@ describe('remember', () => {
     expect(again.document.bank.filter((item) => item.text === input.text)).toHaveLength(1)
   })
 
+  it('recognizes a fact told again even when it was stored under another id', () => {
+    const first = remember(createEmptyDocument(), [{ text: 'Corro maratones', kind: 'interest', entry: { title: 'Maratones' } }], { confirmed: true, now })
+    const imported = { ...first.document, memo: first.document.memo.map((entry) => ({ ...entry, id: 'imported-1' })) }
+    const again = remember(imported, [{ text: 'corro  maratones', kind: 'interest', entry: { title: 'Correr' } }], { confirmed: true, now })
+    expect(again.remembered[0]).toMatchObject({ memo_id: 'imported-1', status: 'already_in_memo' })
+    expect(again.document.memo).toHaveLength(1)
+  })
+
   it('keeps unconfirmed facts pending, and files them when resolved', () => {
     const pending = remember(createEmptyDocument(), [{ text: 'Doy clases de Python los sábados', kind: 'project', section: 'Docencia', entry: { title: 'Clases de Python' } }], { confirmed: false, now })
     expect(pending.document.memo[0].status).toBe('pending')

@@ -1,0 +1,147 @@
+/* The Memo view: pending facts, the timeline by month, and what comes next. */
+.memo-stats {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 18px;
+  margin: 0 0 16px;
+  color: var(--muted);
+  font-size: .875rem;
+}
+
+.memo-stats strong { color: var(--ink); font-weight: 650; margin-right: 3px; }
+
+.memo-pending ul,
+.memo-next ul,
+.memo-month ol {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.memo-pending li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 0;
+  border-top: 1px solid var(--line);
+}
+
+.memo-pending li:first-child { border-top: 0; padding-top: 0; }
+.memo-pending li p { margin: 8px 0 4px; }
+
+.memo-actions {
+  display: flex;
+  gap: 8px;
+  flex: none;
+}
+
+.memo-panel-actions .reader-button,
+.memo-actions .reader-button { margin-top: 0; }
+
+.memo-notice { min-height: 1.2em; margin: 0 0 8px; color: var(--positive); font-size: .875rem; }
+
+.memo-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(240px, 320px);
+  gap: 20px;
+  align-items: start;
+}
+
+.memo-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 14px;
+}
+
+.memo-filters button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 32px;
+  padding: 4px 11px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: var(--control);
+  color: var(--ink);
+  font-size: .8125rem;
+}
+
+.memo-filters button small { color: var(--muted); }
+.memo-filters button[aria-pressed='true'] { background: var(--accent-surface); border-color: var(--accent); color: var(--accent); }
+
+.memo-month { margin-bottom: 22px; }
+
+.memo-month h2 {
+  margin: 0 0 10px;
+  color: var(--muted);
+  font: 600 .75rem var(--mono);
+  letter-spacing: .06em;
+  text-transform: uppercase;
+}
+
+.memo-month ol {
+  display: grid;
+  gap: 10px;
+  padding-left: 14px;
+  border-left: 1px solid var(--line);
+}
+
+.memo-item {
+  position: relative;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--panel);
+}
+
+.memo-item::before {
+  content: '';
+  position: absolute;
+  left: -19px;
+  top: 18px;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--accent);
+  box-shadow: 0 0 0 3px var(--surface);
+}
+
+.memo-item-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.memo-item p { margin: 8px 0 0; line-height: 1.55; font-size: .9375rem; overflow-wrap: anywhere; }
+
+.reader-app a.memo-filed { text-decoration: none; }
+.reader-app a.memo-filed:hover { color: var(--ink); }
+
+.memo-next { position: sticky; top: 16px; }
+.memo-next li { padding: 10px 0; border-top: 1px solid var(--line); }
+.memo-next li:first-child { border-top: 0; padding-top: 0; }
+.memo-next li p { margin: 0 0 6px; font-size: .875rem; }
+.memo-next .prompt-hint { margin: 0; }
+
+.memo-empty p { max-width: 56ch; }
+
+@media (max-width: 900px) {
+  .memo-layout { grid-template-columns: 1fr; }
+  .memo-next { position: static; }
+}
+
+@media (max-width: 560px) {
+  .memo-actions { width: 100%; }
+  .memo-actions .reader-button { flex: 1; justify-content: center; }
+}
+
+/* Prompt chips in the dark reader. */
+.memo-page .prompt-hint-label { color: var(--muted); }
+.memo-page .prompt-chip { background: var(--control); border-color: var(--line); white-space: normal; }
+.memo-page .prompt-chip:hover { background: var(--interactive); }
+.memo-page .prompt-text { color: var(--ink); white-space: normal; }
+.memo-page .prompt-copy { color: var(--accent); background: transparent; }

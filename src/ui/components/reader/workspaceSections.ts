@@ -2,6 +2,7 @@ import type { ReaderRoute } from '../../../domain/readerRoute'
 
 export const workspaceSections = [
   { view: 'home', label: 'Home', description: 'Pantallazo rápido con insights clave de todas tus secciones.' },
+  { view: 'memo', label: 'Memo', description: 'Todo lo que le contaste a tu IA sobre tu vida profesional, y dónde quedó guardado.' },
   { view: 'applications', label: 'Postulaciones', description: 'Seguimiento vivo de cada búsqueda, etapa actual, envíos y próximas instancias.' },
   { view: 'career', label: 'Mi Perfil', description: 'Tu perfil profesional, tu Master CV y tus work experiences.' },
   { view: 'updates', label: 'Novedades', description: 'Logros y habilidades detectados en tus chats para aprobar e incluir en tu Master.' },

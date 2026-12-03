@@ -92,12 +92,13 @@ describe('MCP server', () => {
       expect.arrayContaining([
         'get_document', 'update_document', 'check_duplicates', 'create_application', 'move_application', 'build_cv', 'save_entry', 'list_sections',
         'save_debrief', 'get_company', 'save_company', 'save_company_note', 'get_started', 'schedule_step', 'import_career',
-        'application_stats', 'list_cvs', 'copy_cv',
+        'application_stats', 'list_cvs', 'copy_cv', 'remember', 'resolve_memo', 'get_memo', 'review_memo', 'read_inbox', 'mark_inbox_read',
+        'show_cv', 'show_memo',
       ]),
     )
     const { message: prompts } = await rpc(token, 'prompts/list')
     expect(prompts.result.prompts.map((item: { name: string }) => item.name)).toEqual([
-      'preparar-mi-resume', 'actualizar-mi-info', 'armar-cv', 'analizar-aviso', 'como-me-fue', 'investigar-empresa', 'preparar-entrevista', 'novedad',
+      'preparar-mi-resume', 'actualizar-mi-memo', 'actualizar-mi-info', 'armar-cv', 'analizar-aviso', 'como-me-fue', 'investigar-empresa', 'preparar-entrevista', 'novedad',
     ])
   })
 

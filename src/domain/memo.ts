@@ -256,14 +256,17 @@ export function remember(
       continue
     }
     const id = memoId(item)
-    const existing = next.memo.find((entry) => entry.id === id && entry.status !== 'dismissed')
+    // The same fact told again, even if it was saved under another id (imported, or older data).
+    const existing =
+      next.memo.find((entry) => entry.id === id && entry.status !== 'dismissed') ??
+      next.memo.find((entry) => entry.status !== 'dismissed' && entry.kind === item.kind && fold(entry.text) === fold(item.text))
     if (existing) {
       if (existing.status === 'pending' && options.confirmed) {
         const resolved = resolveMemo(next, [existing.id], 'saved', options.now)
         next = resolved.document
         remembered.push(...resolved.resolved)
       } else {
-        remembered.push({ memo_id: id, text: existing.text, status: 'already_in_memo', filed: existing.filed, created: [] })
+        remembered.push({ memo_id: existing.id, text: existing.text, status: 'already_in_memo', filed: existing.filed, created: [] })
       }
       continue
     }
