@@ -2,6 +2,7 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 import type { DocumentStore } from '../../ports/documentStore'
 import {
   COLUMNS,
+  OPTIONAL_TABLES,
   TABLES,
   diffTables,
   emptyTables,
@@ -50,7 +51,7 @@ export function createSupabaseStore(client: SupabaseClient, userId: string): Doc
         .order('id')
         .range(from, from + PAGE - 1)
       if (error) {
-        if (table === 'personal_sites' && (error.code === '42P01' || error.code === 'PGRST205')) {
+        if (OPTIONAL_TABLES.has(table) && (error.code === '42P01' || error.code === 'PGRST205')) {
           return []
         }
         throw new Error(`Could not read ${table}: ${error.message}`)
