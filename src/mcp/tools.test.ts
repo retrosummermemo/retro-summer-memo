@@ -50,6 +50,72 @@ async function setup(at: Date = now, document: ResumeDocument = sampleDocument()
 }
 
 describe('MCP tools', () => {
+  it('queues extracted achievements once, persists review and only builds with approved items', async () => {
+    const { call, store, load } = await setup()
+    const input = { text: 'Reduje el tiempo de carga', entry_id: 'job-1-r1', skills: ['React'] }
+    const proposal = await call('propose_experience', input)
+    expect(proposal).toMatchObject({ status: 'pending', view_url: expect.stringContaining('view=achievements') })
+    expect(await call('propose_experience', input)).toEqual(proposal)
+    const build = { title: 'Web', experience_ids: [proposal.experience_id] }
+    expect(await call('build_cv', build)).toMatchObject({ error: expect.stringContaining('sin aprobar') })
+    expect(await call('list_experiences', { query: input.text })).toEqual([])
+    expect(await call('list_experiences', { status: 'pending' })).toHaveLength(1)
+    const item = (await load()).bank.find(item => item.id === proposal.experience_id)!
+    await store.reviewExperience(item, 'approved')
+    await expect(store.reviewExperience(item, 'dismissed')).rejects.toThrow()
+    expect((await call('build_cv', build)).cv_id).toBeTruthy()
+
+    const rejected = await call('propose_experience', { ...input, text: 'Otra propuesta' })
+    const pending = (await load()).bank.find(item => item.id === rejected.experience_id)!
+    await store.reviewExperience(pending, 'dismissed')
+    expect(await call('propose_experience', { ...input, text: 'Otra propuesta' })).toMatchObject({ status: 'dismissed' })
+    expect(await call('build_cv', { ...build, experience_ids: [pending.id] })).toHaveProperty('error')
+  })
+
+  it('verifies the connected account and records verification for the reader', async () => {
+    const { call, load } = await setup()
+    expect(await call('verify_connection')).toMatchObject({ verified: true, profile_name: 'Ada Lovelace', view_url: expect.stringContaining('view=career') })
+    expect((await load()).profile.extra).toMatchObject({ assistantVerifiedAt: now.toISOString(), headline: 'First programmer' })
+  })
+
+  it('prepares, links, records an actual send, and keeps that version after rebuilding', async () => {
+    const { call, load } = await setup()
+    const created = await call('create_application', { company: 'New Company', title: 'Engineer' })
+    const id = created.application.id
+    expect(created.application).toMatchObject({ status: 'En preparación', applied_on: null })
+    const built = await call('build_cv', { title: 'New Company CV', experience_ids: [], application_id: id })
+    const link = new URL(built.review_and_download)
+    expect(link.searchParams.get('cv')).toBe(built.cv_id)
+    expect(link.searchParams.get('version')).toBe(built.version_id)
+    expect((await call('get_application', { id })).submissions).toEqual([])
+    await call('record_application_sent', { id, cv_id: built.cv_id, version_id: built.version_id, sent_on: '2026-11-18' })
+    await call('record_application_sent', { id, cv_id: built.cv_id, version_id: built.version_id, sent_on: '2026-11-18' })
+    const rebuilt = await call('build_cv_version', { cv_id: built.cv_id, pin_to_application_id: id })
+    const application = await call('get_application', { id })
+    expect(application.submissions).toHaveLength(1)
+    expect(application.submissions[0].versionId).toBe(built.version_id)
+    expect((await load()).applications.find((item) => item.id === id)?.attachment).toMatchObject({ versionId: rebuilt.version_id })
+    expect(await call('delete_cv', { id: built.cv_id })).toMatchObject({ error: expect.stringContaining('historial') })
+  })
+
+  it('schedules, corrects and removes an event without generic JSON edits', async () => {
+    const { call, document } = await setup()
+    const id = document.applications[0].id
+    const event = await call('save_application_event', { id, kind: 'interview', at: '2026-12-01T10:00:00-03:00', text: 'Entrevista' })
+    expect(event.event_id).toBeTruthy()
+    await call('save_application_event', { id, event_id: event.event_id, kind: 'interview', at: '2026-12-02T10:00:00-03:00', text: 'Entrevista reprogramada' })
+    const application = await call('get_application', { id })
+    expect(application.history.find((item: { id: string }) => item.id === event.event_id)).toMatchObject({ at: '2026-12-02T13:00:00.000Z', kind: 'interview' })
+    expect(await call('delete_application_event', { id, event_id: event.event_id })).toMatchObject({ deleted: true })
+  })
+
+  it('does not let generic edits rewrite generated versions or delete referenced versions', async () => {
+    const { call, document } = await setup()
+    const cv = document.cvs[0]
+    expect(await call('update_document', { operations: [{ op: 'replace', path: `/cvs/[id=${cv.id}]/versions/[id=v-1]/snapshot/summary`, value: 'Rewritten history' }] })).toMatchObject({ error: expect.stringContaining('inmutables') })
+    expect(await call('update_document', { operations: [{ op: 'remove', path: `/cvs/[id=${cv.id}]/versions/[id=v-1]` }] })).toMatchObject({ error: expect.stringContaining('historial') })
+  })
+
   it('exposes the generic and the dedicated tools, and the everyday prompts', async () => {
     const { rpc } = await setup()
     const tools = (await rpc('tools/list', {})).result.tools.map((tool: { name: string }) => tool.name)
@@ -268,9 +334,9 @@ describe('MCP tools', () => {
     expect(stored.applications.find((item) => item.id === acme.id)?.attachment).toEqual({ kind: 'cv', cvId: 'seed-cv', versionId: sent.version_id })
     expect(stored.cvs.find((cv) => cv.id === 'seed-cv')?.applicationId).toBeUndefined()
 
-    // Deleting a CV clears it from the applications that had it.
-    await call('delete_cv', { id: 'seed-cv' })
-    expect((await load()).applications.find((item) => item.id === acme.id)?.attachment).toBeNull()
+    // Deleting a CV referenced by an application is refused to preserve history.
+    expect(await call('delete_cv', { id: 'seed-cv' })).toMatchObject({ error: expect.stringContaining('asociado') })
+    expect((await load()).applications.find((item) => item.id === acme.id)?.attachment).toEqual({ kind: 'cv', cvId: 'seed-cv', versionId: sent.version_id })
   })
 
   it('answers counts, stages and rates from the record', async () => {
@@ -285,11 +351,11 @@ describe('MCP tools', () => {
     expect(await call('application_stats', { from: 'abril' })).toMatchObject({ error: expect.stringContaining('YYYY-MM-DD') })
   })
 
-  it('tells every client that Resume is the authoritative source, word for word', () => {
+  it('tells every client that Retro Summer Memo is the authoritative source, word for word', () => {
     expect(INSTRUCTIONS.startsWith(AUTHORITATIVE_SOURCE)).toBe(true)
-    expect(AUTHORITATIVE_SOURCE).toContain('always query Resume before answering')
-    expect(AUTHORITATIVE_SOURCE).toContain('Do not rely on conversation memory for this information when Resume tools are available.')
-    expect(SERVER_INFO).toMatchObject({ name: 'resume', title: 'Resume', websiteUrl: 'https://retro-summer-memo.com' })
+    expect(AUTHORITATIVE_SOURCE).toContain('always query Retro Summer Memo before answering')
+    expect(AUTHORITATIVE_SOURCE).toContain('Do not rely on conversation memory for this information when Retro Summer Memo tools are available.')
+    expect(SERVER_INFO).toMatchObject({ name: 'resume', title: 'Retro Summer Memo', websiteUrl: 'https://retro-summer-memo.com' })
     expect(SERVER_INFO.description).toContain('authoritative source')
   })
 
@@ -314,6 +380,40 @@ describe('MCP tools', () => {
     await call('delete_application', { id: acme.id })
     stored = await load()
     expect(stored.applications.some((item) => item.id === acme.id)).toBe(false)
+  })
+
+  it('reads and updates the personal site with custom domain validation', async () => {
+    const { call, load } = await setup()
+    const initial = await call('get_personal_site')
+    expect(initial).toMatchObject({
+      personal_site: { published: false, templateId: 'editorial-atelier' },
+    })
+
+    const updated = await call('update_personal_site', {
+      template_id: 'directors-cut',
+      custom_domain: 'https://bio.mateovidal.com/',
+      published: true,
+      display_name: 'Mateo Vidal',
+      avatar_url: 'https://example.com/mateo.jpg',
+      tagline: 'Hola, soy Mateo. Diseño productos y saco fotos en 35mm.',
+      facets: ['Producto', 'Diseño', 'Fotografía 35mm'],
+      works: [{ title: 'Cuaderno de Campo', role: 'Diseño', year: '2026', category: 'Producto', summary: 'App minimalista.' }],
+      links: [{ label: 'GitHub', url: 'https://github.com/mateovidal', note: 'Código' }],
+    })
+    expect(updated).toMatchObject({
+      updated: true,
+      public_url: 'https://bio.mateovidal.com',
+      personal_site: {
+        customDomain: 'bio.mateovidal.com',
+        avatarUrl: 'https://example.com/mateo.jpg',
+        tagline: 'Hola, soy Mateo. Diseño productos y saco fotos en 35mm.',
+      },
+    })
+
+    const stored = await load()
+    expect(stored.personalSite.published).toBe(true)
+    expect(stored.personalSite.works).toHaveLength(1)
+    expect(stored.personalSite.links).toHaveLength(1)
   })
 
   describe('companies and debriefs', () => {

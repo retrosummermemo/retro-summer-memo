@@ -13,6 +13,7 @@ import { readCompanies, type Company } from '../../domain/companies'
 import { readExperiences } from '../../domain/experiences'
 import type { Cv, CvVersion, KnowledgeAnswer, ResumeDocument, ResumeEdge, ResumeNode } from '../../domain/model'
 import { parseGraph, parseProfile, parseRoleGraph, parseSnapshot, readEnabled, readOwner, readSections, readStyle } from '../../domain/parse'
+import { emptyPersonalSite, normalizeCustomDomain, parsePersonalSite, toPublicSitePayload } from '../../domain/personalSite'
 import { isTemplateId } from '../../domain/templates'
 
 /** In write order: parents before children. */
@@ -26,6 +27,7 @@ export const TABLES = [
   'application_statuses',
   'applications',
   'application_events',
+  'personal_sites',
   'companies',
   'company_notes',
 ] as const
@@ -47,6 +49,7 @@ export const COLUMNS: Record<TableName, string> = {
   application_statuses: 'id,name,color,kind,sort,extra',
   applications: 'id,company,title,url,posting_key,posting,location,applied_on,status_id,attachment,created_at,updated_at,extra',
   application_events: 'id,application_id,at,kind,status_id,text,debrief,extra',
+  personal_sites: 'id,published,custom_domain,data,public_payload',
   companies: 'id,name,website,logo,about,mission,vision,core_values,sort,extra',
   company_notes: 'id,company_id,kind,happened_on,text,source,added_at,extra',
 }
@@ -124,6 +127,16 @@ export function toTables(document: ResumeDocument): Tables {
         extra: event.extra ?? {},
       })),
     ),
+    personal_sites:
+      canonical(document.personalSite) === canonical(emptyPersonalSite())
+        ? []
+        : [{
+            id: 'main',
+            published: document.personalSite.published,
+            custom_domain: normalizeCustomDomain(document.personalSite.customDomain),
+            data: document.personalSite,
+            public_payload: toPublicSitePayload(document.personalSite, document.profile),
+          }],
     companies: document.companies.map(companyRow),
     company_notes: document.companies.flatMap((company) =>
       company.notes.map((note) => ({
@@ -331,6 +344,16 @@ export function fromTables(tables: Tables, previous?: ResumeDocument): ResumeDoc
     pipeline,
   )
   const applicationStatuses = withReferencedStatuses(pipeline, applications)
+  const personalSiteRow = (tables.personal_sites ?? []).find((row) => row.id === 'main')
+  const personalSite = parsePersonalSite(
+    personalSiteRow
+      ? {
+          ...(isRecord(personalSiteRow.data) ? personalSiteRow.data : {}),
+          published: personalSiteRow.published === true,
+          customDomain: readString(personalSiteRow.custom_domain),
+        }
+      : undefined,
+  )
 
   const notesByCompany = groupBy(tables.company_notes, (row) => String(row.company_id))
   const companies = readCompanies(
@@ -368,6 +391,7 @@ export function fromTables(tables: Tables, previous?: ResumeDocument): ResumeDoc
     edges: keepCanvas ? previous.edges : active?.edges ?? [],
     applications,
     applicationStatuses,
+    personalSite,
     companies,
   }
 }

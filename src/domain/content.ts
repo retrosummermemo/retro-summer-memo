@@ -7,7 +7,7 @@
  * Pure functions over the document.
  */
 import { readExtra, type Extra } from './extra'
-import { normalizePhrase, type Experience, type ExperienceLevel } from './experiences'
+import { experienceEntryIds, normalizePhrase, withExperienceEntries, type Experience, type ExperienceLevel } from './experiences'
 import { writeProfile } from './documentOps'
 import { PROFILE_SECTIONS, type CatalogSection, type Job, type ProfileField, type ProfileFieldKind, type ResumeDocument, type SectionEntry } from './model'
 
@@ -155,6 +155,76 @@ export function saveEntry(
   }
 }
 
+function moveItem<T>(items: T[], fromIndex: number, toIndex: number): T[] {
+  if (fromIndex < 0 || toIndex < 0 || fromIndex === toIndex) return items
+  const next = [...items]
+  const [moved] = next.splice(fromIndex, 1)
+  next.splice(toIndex, 0, moved)
+  return next
+}
+
+/** Reorders an entry within a section (experience roles, education, or custom section entries). */
+export function reorderSectionEntries(
+  document: ResumeDocument,
+  sectionId: string,
+  draggedEntryId: string,
+  targetEntryId: string,
+): ResumeDocument {
+  if (!draggedEntryId || !targetEntryId || draggedEntryId === targetEntryId) return document
+
+  if (sectionId === 'education') {
+    const fromIndex = document.profile.education.findIndex((item) => item.id === draggedEntryId)
+    const toIndex = document.profile.education.findIndex((item) => item.id === targetEntryId)
+    if (fromIndex < 0 || toIndex < 0) return document
+    return {
+      ...document,
+      profile: {
+        ...document.profile,
+        education: moveItem(document.profile.education, fromIndex, toIndex),
+      },
+    }
+  }
+
+  if (sectionId === 'experience') {
+    const flat = document.profile.jobs.flatMap((job) =>
+      job.roles.map((role) => ({ jobId: job.id, company: job.company, jobExtra: job.extra, role })),
+    )
+    const fromIndex = flat.findIndex((item) => item.role.id === draggedEntryId)
+    const toIndex = flat.findIndex((item) => item.role.id === targetEntryId)
+    if (fromIndex < 0 || toIndex < 0) return document
+    const reordered = moveItem(flat, fromIndex, toIndex)
+    const nextJobs: Job[] = []
+    for (const item of reordered) {
+      const prev = nextJobs.at(-1)
+      if (prev && prev.id === item.jobId) {
+        prev.roles.push(item.role)
+      } else {
+        nextJobs.push({
+          id: prev && nextJobs.some((j) => j.id === item.jobId) ? crypto.randomUUID() : item.jobId,
+          company: item.company,
+          roles: [item.role],
+          ...(item.jobExtra ? { extra: item.jobExtra } : {}),
+        })
+      }
+    }
+    return {
+      ...document,
+      profile: { ...document.profile, jobs: nextJobs },
+    }
+  }
+
+  const section = document.sections.find((item) => item.id === sectionId)
+  const entries = section?.entries ?? []
+  const fromIndex = entries.findIndex((item) => item.id === draggedEntryId)
+  const toIndex = entries.findIndex((item) => item.id === targetEntryId)
+  if (fromIndex < 0 || toIndex < 0) return document
+  const nextEntries = moveItem(entries, fromIndex, toIndex)
+  return {
+    ...document,
+    sections: document.sections.map((item) => (item.id === sectionId ? { ...item, entries: nextEntries } : item)),
+  }
+}
+
 /** Removes an entry of any section. Experiences linked to it stay in the bank, unlinked. */
 export function deleteEntry(document: ResumeDocument, sectionIdOrName: string, entryId: string): ResumeDocument {
   const section = findSection(document, sectionIdOrName)
@@ -231,13 +301,13 @@ function definedFields(input: EntryInput): Partial<SectionEntry> {
 }
 
 function unlinkExperiences(document: ResumeDocument, entryIds: Set<string>): ResumeDocument {
-  if (!document.bank.some((item) => item.entryId && entryIds.has(item.entryId))) return document
+  if (!document.bank.some((item) => experienceEntryIds(item).some((id) => entryIds.has(id)))) return document
   return {
     ...document,
     bank: document.bank.map((item) => {
-      if (!item.entryId || !entryIds.has(item.entryId)) return item
-      const { entryId: _entryId, ...rest } = item
-      return rest
+      const current = experienceEntryIds(item)
+      const remaining = current.filter((id) => !entryIds.has(id))
+      return remaining.length === current.length ? item : withExperienceEntries(item, remaining)
     }),
   }
 }
@@ -282,10 +352,50 @@ export function saveExperience(document: ResumeDocument, input: ExperienceInput)
   return { document: input.level === undefined ? withBank : setLevels(withBank, [{ id, level: input.level }]), experienceId: id }
 }
 
+/** Links an existing achievement to an additional entry without removing existing links. */
+export function linkExperienceToEntry(document: ResumeDocument, experienceId: string, entryId: string): ResumeDocument {
+  if (!sectionsView(document).some((section) => section.entries.some((entry) => entry.id === entryId))) {
+    throw new Error(`No existe la entrada ${entryId}.`)
+  }
+  return {
+    ...document,
+    bank: document.bank.map((item) =>
+      item.id === experienceId ? withExperienceEntries(item, [...experienceEntryIds(item), entryId]) : item,
+    ),
+  }
+}
+
+/** Unlinks an achievement from a specific entry while keeping its links to other entries. */
+export function unlinkExperienceFromEntry(document: ResumeDocument, experienceId: string, entryId: string): ResumeDocument {
+  return {
+    ...document,
+    bank: document.bank.map((item) =>
+      item.id === experienceId
+        ? withExperienceEntries(
+            item,
+            experienceEntryIds(item).filter((id) => id !== entryId),
+          )
+        : item,
+    ),
+  }
+}
+
 /** Deletes experiences (and their levels). */
 export function deleteExperiences(document: ResumeDocument, ids: string[]): ResumeDocument {
   const gone = new Set(ids)
   return { ...document, bank: document.bank.filter((item) => !gone.has(item.id)), knowledge: document.knowledge.filter((answer) => !gone.has(answer.id)) }
+}
+
+/** Moves `draggedId` to the position of `targetId` in `document.bank`. */
+export function reorderExperiences(document: ResumeDocument, draggedId: string, targetId: string): ResumeDocument {
+  if (draggedId === targetId) return document
+  const from = document.bank.findIndex((item) => item.id === draggedId)
+  const to = document.bank.findIndex((item) => item.id === targetId)
+  if (from < 0 || to < 0) return document
+  const next = [...document.bank]
+  const [moved] = next.splice(from, 1)
+  next.splice(to, 0, moved)
+  return { ...document, bank: next }
 }
 
 /** Sets (or clears, with null) how well the user knows each experience. */

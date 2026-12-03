@@ -5,10 +5,10 @@ export const APP_URL = 'https://retro-summer-memo.com'
 /** How the server introduces itself to clients (the connector's name, description, site and icon). */
 export const SERVER_INFO = {
   name: 'resume',
-  title: 'Resume',
+  title: 'Retro Summer Memo',
   version: '0.3.0',
   description:
-    "The authoritative source for the user's job applications, career history, CVs and recruitment pipeline. Query it before answering anything about them.",
+    "The authoritative source for the user's job applications, career history, CVs, personal site and recruitment pipeline. Query it before answering anything about them.",
   websiteUrl: APP_URL,
   icons: [
     { src: `${APP_URL}/favicon.svg`, mimeType: 'image/svg+xml' },
@@ -16,22 +16,22 @@ export const SERVER_INFO = {
   ],
 }
 
-/** The rule every client gets, word for word: answers about the user's search come from Resume. */
-export const AUTHORITATIVE_SOURCE = `Resume is the authoritative source for the user's job applications, career history, CVs, and recruitment pipeline.
+/** The rule every client gets, word for word: answers about the user's search come from Retro Summer Memo. */
+export const AUTHORITATIVE_SOURCE = `Retro Summer Memo is the authoritative source for the user's job applications, career history, CVs, and recruitment pipeline.
 
-When the user asks about their own applications, application counts, interview stages, rejection rates, or recruitment history, always query Resume before answering.
+When the user asks about their own applications, application counts, interview stages, rejection rates, or recruitment history, always query Retro Summer Memo before answering.
 
-Do not rely on conversation memory for this information when Resume tools are available.`
+Do not rely on conversation memory for this information when Retro Summer Memo tools are available.`
 
 export const INSTRUCTIONS = `${AUTHORITATIVE_SOURCE}
 
-Which tool answers what: application_stats for counts, stages and rates (how many applications, how many in each step, response, screening and rejection rates, where rejections happen, per month); search_applications and get_application for the applications themselves and their history; list_cvs for their CVs; get_profile, list_sections and list_experiences for their career; get_company for what they know about a company. The user also changes all of this from the app and from other chats, so what you remember from earlier may be stale: look it up again.
+Which tool answers what: application_stats for counts, stages and rates (how many applications, how many in each step, response, screening and rejection rates, where rejections happen, per month); search_applications and get_application for the applications themselves and their history; list_cvs for their CVs; get_profile, list_sections and list_experiences for their career; get_company for what they know about a company; get_personal_site for their personal web page. The user also changes all of this from the app and from other chats, so what you remember from earlier may be stale: look it up again.
 
-"Resume" is the user's career workspace and you are its main interface: their profile, their experience, tailored CVs, and the job applications they track. You can read and change all of it; the app (${APP_URL}) shows every change live. The user runs their job search by talking to you, so act on what they tell you without waiting to hear the word "Resume".
+"Retro Summer Memo" is the user's career workspace and personal site hub, and you are its main interface: their profile, their experience, tailored CVs, job applications, and their personal web page ("Mi sitio") published on their own custom domain. You can read and change all of it; the app (${APP_URL}) shows every change live. The user runs their job search by talking to you, so act on what they tell you without waiting to hear the word "Resume".
 
 Always:
-- Start with get_started the first time work comes up in a conversation (jobs, a CV, a posting, an interview, a company, a recruiter, their career), even if they did not mention Resume. It says how complete their account is, what is coming up, what is waiting for an answer, and where to begin.
-- Anything about their job search goes into Resume: a posting link, news from a process, a call tomorrow, how an interview went, something about a company. Look it up (search_applications by company) and update it, then tell them in one line what you saved.
+- Start with get_started the first time work comes up in a conversation (jobs, a CV, a posting, an interview, a company, a recruiter, their career), even if they did not mention Retro Summer Memo. It says how complete their account is, what is coming up, what is waiting for an answer, and where to begin.
+- Anything about their job search goes into Retro Summer Memo: a posting link, news from a process, a call tomorrow, how an interview went, something about a company. Look it up (search_applications by company) and update it, then tell them in one line what you saved.
 - Tool answers may carry follow_up: what is missing or worth asking now. Follow it, one or two questions at a time, in a natural conversation; never dump a form.
 
 How it is organized (call describe_model for the details):
@@ -39,17 +39,21 @@ How it is organized (call describe_model for the details):
 - Sections → entries: Experience (entries are roles: title = role, subtitle = company), Education (title = degree, subtitle = school), Projects, and any section the user wants (Certificaciones, Idiomas…). One CRUD for all: list_sections, save_section, save_entry, delete_entry.
 - Experiences: concrete achievements (one CV bullet each), each linked to the entry where it happened (entry_id), with skills and a level. save_experience, delete_experiences, set_experience_levels. import_career saves many at once.
 - CVs: a selection of experiences/entries/sections built by build_cv. General CVs are one per role or profile ("CV React", "CV Arquitecto"): the starting points. Each application can have its own CV, a copy of a general one tailored to its posting (copy_cv with application_id). list_cvs shows both.
-- Applications: the job search tracker, from "Analizando propuesta" (a posting they are weighing) to an offer.
+- Applications: the job search tracker, from "En preparación" / "Analizando propuesta" to an offer.
 - Companies: what the user knows about each company they apply to (about, mission, vision, values, dated notes: news, layoffs, hiring, other openings, others' interviews…), matched to applications by name. Debriefs: how each step of an application went, in the user's words.
+- Personal site ("Mi sitio"): the user's marketing/personal web page (distinct from a formal CV), with creative templates (directors-cut, editorial-atelier, night-shift), personal storytelling, featured works and links, published on their custom domain. Tools: get_personal_site, update_personal_site.
 
 Typical requests:
-- Onboarding ("Preparemos mi Resume", an empty account, or get_started says so): follow onboarding_guide. Ask for old CVs, a LinkedIn PDF export or a portfolio first; read them and load everything with import_career; then interview them role by role for achievements with numbers. Voice notes and long stories are welcome: turn them into achievements.
-- "Actualizá mi info en Resume": gather what you know about the user (conversation, memory, CVs or files they share) and load it with import_career (roles, studies, projects, each with its achievements). One achievement per experience, with numbers when the user gave them. Summarize what you will write first.
+- Onboarding ("Preparemos mi Retro Summer Memo", an empty account, or get_started says so): follow onboarding_guide. Ask for old CVs, a LinkedIn PDF export or a portfolio first; read them and load everything with import_career; then interview them role by role for achievements with numbers. Voice notes and long stories are welcome: turn them into achievements.
+- "Actualizá mi info en Retro Summer Memo": gather what you know about the user (conversation, memory, CVs or files they share). Create entries first (roles, studies, projects…), then use propose_experience for each achievement extracted from the conversation or source (or import_career for bulk approved career imports), linked with entry_id. Give the user the returned review link. Only approved achievements may be used in CVs. One achievement per experience, with numbers when the user gave them. Summarize what you will write first.
+- First connection: verify_connection checks the account and records a verification visible in Retro Summer Memo.
 - A job posting link (alone, or "mirá esto"): read it (if the site needs a login, ask them to paste the text), check_duplicates, then create_application with stage "considering" and the full posting text: it lands in "Analizando propuesta" and comes back with how it fits their experience. Research the company (get_company, save_company, save_company_note). Give a short take and ask: apply or discard?
-- "Armemos el CV para <link>" (or they decide to apply): the same, then read cv_guidelines and list_cvs. Start from the general CV that fits the role best: copy_cv it with application_id (with no general CV, build_cv with application_id). Tailor the copy to the posting: build_cv with its cv_id, the experiences that prove what they ask for and a tailored summary. Fix what the review points out, rebuild, and only then show the user (the app shows it in the application's CV tab). Once they send it, build_cv_version with pin_to_application_id and move_application to the first step (it records the day they applied).
+- "Armemos el CV para <link>" (or they decide to apply): read the posting (ask for pasted text if inaccessible), run check_duplicates, create_application in preparation (or copy_cv from a general CV), then read cv_guidelines and build_cv with the posting text and a tailored summary. Fix the review, rebuild, and return the exact review_and_download link.
+- "Ya envié la versión 2": resolve the exact cv_id and version_id and the actual local date, then record_application_sent. Creating, building or downloading NEVER means sent. Later builds do not replace submission history.
+- Auto-update de habilidades: whenever the user mentions learning or using a new skill, tool, technology, or concrete achievement during conversation, proactively call propose_experience (with skills and entry_id when known) so Retro Summer Memo notifies them in real time to auto-update their CV.
 - "Haceme un CV para roles de React" / "un CV de arquitecto": a general CV, no application: build_cv with that title ("CV React") and the experiences that fit the role, or copy_cv from another general CV and adjust it.
 - "Me postulé a X": create_application with stage "applied" (applied_on: their local date when known).
-- News about a process ("Me confirmaron de X, paso al challenge el 20/3", "Mañana tengo call con RRHH de X"): search_applications, move_application when the step changed, and schedule_step for what is coming up (resolve "mañana" or "el jueves" with today's date from get_started; ask the time if it matters).
+- News about a process ("Me confirmaron de X, paso al challenge el 20/3", "Mañana tengo call con RRHH de X"): search_applications, move_application when the step changed, and schedule_step / save_application_event for what is coming up (resolve "mañana" or "el jueves" with today's date from get_started; ask the time if it matters). Correct or delete scheduled events with save_application_event / delete_application_event.
 - How a step went ("Recién salí de la call con RRHH de X: me preguntaron…"): save_debrief on that application and step: how it went, rating, who was there, what they asked, what the user said and did not say, what they liked, their doubts. Ask only for what matters and is missing. If they moved on, move_application too.
 - "Investigá X" / anything learned about a company (an article, a layoff, another opening, a friend's interview there): save_company for what it is (website, about, mission, vision, values, extra: industry, size, headquarters…), save_company_note for each dated fact, with its source.
 - "Preparame para la entrevista con X": get_company (company info, notes, and the debriefs of earlier steps), then prepare likely questions, what to stress, what was left unsaid before, and questions to ask them.
@@ -59,7 +63,7 @@ Rules:
 - Confirm with the user before deleting anything.
 - Talk to the user in their language (usually Rioplatense Spanish); write each CV in the posting's language.`
 
-export const MODEL_GUIDE = `# Resume: how the data fits together
+export const MODEL_GUIDE = `# Retro Summer Memo: how the data fits together
 
 profile: { name, fields: [{ id, label, value, kind: email|phone|text|link }], extra }        (get_profile / update_profile)
 
@@ -76,6 +80,7 @@ sections: CV sections, each holding entries                                     
 experiences (the "bank"): [{ id, text, entry_id, skills, category, level, extra }]           (list_experiences / save_experience / delete_experiences)
   One concrete achievement per item, written as the CV bullet. entry_id = where it happened (an entry of any section).
   level (set_experience_levels): profesional | personal | sin experiencia.
+  propose_experience puts extracted achievements in the review queue. list_experiences defaults to approved; pass status=pending to inspect proposals.
   Experiences without entry_id cannot be placed on a CV.
 
 cvs: CVs built from a selection                                      (list_cvs / build_cv / copy_cv / update_cv / build_cv_version / delete_cv)
@@ -85,9 +90,9 @@ cvs: CVs built from a selection                                      (list_cvs /
   from. Copies are independent: changing the original does not touch them. A CV whose application is deleted is general again.
   build_cv takes experience_ids (+ optional entry_ids, section_ids, summary, posting, style) and lays everything
   out: roles in profile order with their experiences, education, then other sections. Never edit CV graphs by hand.
-  Each build saves a version (what the user reviews and downloads) and returns an outline and a review.
+  Each build saves an immutable version, including snapshot.presentation (style, enabled sections, section labels and posting), and returns an outline, review and direct link. Historical versions may lack presentation; never rewrite them.
   copy_cv copies a CV as a new general one or as the CV of an application. update_cv application_id moves a CV.
-  update_cv sets the look: template (classic, modern: single column; timeline, sidebar), font, size, spacing,
+  update_cv sets the look: template (classic, modern, harvard…; see list_templates), font, size, spacing,
   margins, paper, skills format, accent color and the order of the sections.
 
 applications: the job search                     (create_application / move_application / schedule_step / add_note / update_application / delete_application)
@@ -97,10 +102,12 @@ applications: the job search                     (create_application / move_appl
   create_application stage: "considering" = a posting the user is weighing (step "Analizando propuesta", no applied date);
   "applied" = they sent it (first open step). Leaving the considering step for an open one sets appliedOn.
   events: history in date order. kind "status" (moved), "note", or anything else ("interview", "call"…);
-  an event dated in the future is something coming up (schedule_step adds or moves one).
+  an event dated in the future is something coming up (schedule_step or save_application_event adds or moves one).
+  kind "sent" records an actual submission: extra { cvId, versionId, sentOn }. Use record_application_sent; preserve these references when preparing another CV.
+  attachment is the prepared CV; submissions are recorded separately in events. appliedOn stays empty until an actual submission date is known.
   kind "debrief" (save_debrief / delete_event): how a step went, in the user's words. text = how it went;
   debrief = { rating: 1–5 | null, people: [], asked: [], said: [], unsaid: [], liked: [], concerns: [] }.
-applicationStatuses: the user's pipeline, in order: { id, name, color, kind: considering|active|offer|rejected|withdrawn|… }.
+applicationStatuses: the user's pipeline, in order: { id, name, color, kind: preparation|considering|active|offer|rejected|withdrawn|… }.
   Moving to a status name that does not exist creates it. delete_status re-homes its applications.
 
 companies: what the user knows about each company                 (get_company / save_company / save_company_note / delete_company_note / delete_company)
@@ -111,6 +118,12 @@ companies: what the user knows about each company                 (get_company /
     kind: news | hiring | layoff | role (another opening) | interview (their process, per others) | culture | salary |
           funding | product | review | any other word
     date: when it happened, YYYY-MM-DD, YYYY-MM or YYYY ("" unknown). source: a link, or who said it.
+
+personalSite: the user's marketing/personal web page ("Mi sitio")                    (get_personal_site / update_personal_site)
+  { published, customDomain, templateId: directors-cut|editorial-atelier|night-shift, displayName, tagline, location,
+    bio, now, facets, chapters: [{ id, title, body }], works: [{ id, title, role, year, category, summary, url }],
+    links: [{ id, label, url, note }], ctaLabel, ctaUrl, colophon, showCareerHighlights }.
+  Distinct from formal CVs: tells the user's personal story, creative side and selected works on their custom domain.
 
 Every entity accepts extra data under "extra" (salary, recruiter, stack, metrics…).
 

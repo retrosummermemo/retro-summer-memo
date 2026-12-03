@@ -108,7 +108,7 @@ describe('findDuplicates', () => {
 })
 
 describe('application lifecycle', () => {
-  it('starts in the first open step with its history', () => {
+  it('starts in preparation without inventing a submission', () => {
     const application = createApplication(
       { company: ' Acme ', title: 'Backend Engineer', url: 'https://linkedin.com/jobs/view/42', note: 'Referral' },
       statuses,
@@ -116,16 +116,16 @@ describe('application lifecycle', () => {
     )
     expect(application).toMatchObject({
       company: 'Acme',
-      statusId: 'sent',
+      statusId: 'preparing',
       postingKey: 'linkedin:42',
-      // Not guessed from the server's clock: shown from createdAt, in the user's time zone.
+      // A creation date is not a submission date.
       appliedOn: '',
       createdAt: '2026-05-01T12:00:00.000Z',
     })
     expect(createApplication({ company: 'Acme', title: 'X', appliedOn: '2026-04-30' }, statuses).appliedOn).toBe('2026-04-30')
     expect(application.events.map((event) => [event.kind, event.statusId, event.text])).toEqual([
-      ['status', 'sent', ''],
-      ['note', 'sent', 'Referral'],
+      ['status', 'preparing', ''],
+      ['note', 'preparing', 'Referral'],
     ])
   })
 
@@ -153,7 +153,7 @@ describe('application lifecycle', () => {
 
   it('adds open steps after the last open one and closing steps at the end', () => {
     const open = addStatus(statuses, '  Call con el CTO ')
-    expect(open.statuses.map((status) => status.id).indexOf(open.status.id)).toBe(6)
+    expect(open.statuses.map((status) => status.id).indexOf(open.status.id)).toBe(open.statuses.findIndex((status) => status.id === 'offer') - 1)
     expect(open.status).toMatchObject({ name: 'Call con el CTO', kind: 'active' })
     expect(statuses.some((status) => status.color === open.status.color)).toBe(false)
     const closing = addStatus(statuses, 'Ghosteado', 'withdrawn')
@@ -198,7 +198,7 @@ describe('debriefs and stages', () => {
   const statuses = defaultApplicationStatuses()
 
   function process() {
-    const created = createApplication({ company: 'Globex', title: 'Dev', note: 'Referido' }, statuses, at('2026-03-01T10:00:00.000Z'))
+    const created = createApplication({ company: 'Globex', title: 'Dev', appliedOn: '2026-03-01', note: 'Referido' }, statuses, at('2026-03-01T10:00:00.000Z'))
     return moveApplication(created, 'hr-call', 'Call el lunes', at('2026-03-03T10:00:00.000Z'))
   }
 
@@ -258,12 +258,12 @@ describe('debriefs and stages', () => {
 })
 
 describe('postings the user is weighing ("Analizando propuesta")', () => {
-  const sent = { company: 'Acme', title: 'Dev' }
+  const sent = { company: 'Acme', title: 'Dev', appliedOn: '2026-03-01' }
 
   it('comes first in new pipelines, while applications the user sent still start in the first open step', () => {
     expect(statuses[0]).toMatchObject({ id: 'considering', name: 'Analizando propuesta', kind: 'considering' })
     expect(createApplication(sent, statuses).statusId).toBe('sent')
-    const weighing = createApplication({ ...sent, statusId: 'considering' }, statuses)
+    const weighing = createApplication({ ...sent, appliedOn: '', statusId: 'considering' }, statuses)
     expect(weighing).toMatchObject({ statusId: 'considering', appliedOn: '' })
   })
 
@@ -278,7 +278,7 @@ describe('postings the user is weighing ("Analizando propuesta")', () => {
   })
 
   it('records the day the user applied when the posting moves on, not when it is discarded', () => {
-    const weighing = createApplication({ ...sent, statusId: 'considering' }, statuses, at('2026-03-01T10:00:00.000Z'))
+    const weighing = createApplication({ ...sent, appliedOn: '', statusId: 'considering' }, statuses, at('2026-03-01T10:00:00.000Z'))
     const now = at('2026-03-04T02:00:00.000Z')
     expect(moveApplication(weighing, 'sent', '', now, { statuses, appliedOn: '2026-03-03' }).appliedOn).toBe('2026-03-03')
     expect(moveApplication(weighing, 'sent', '', now, { statuses }).appliedOn).toBe('2026-03-04')
@@ -291,14 +291,14 @@ describe('postings the user is weighing ("Analizando propuesta")', () => {
   it('places new considering steps with the others and shows the open steps ahead', () => {
     const added = addStatus(statuses, 'Para más adelante', 'considering')
     expect(added.statuses.indexOf(added.status)).toBe(1)
-    const weighing = createApplication({ ...sent, statusId: 'considering' }, statuses)
+    const weighing = createApplication({ ...sent, appliedOn: '', statusId: 'considering' }, statuses)
     expect(stepsAhead(weighing, statuses, stageVisits(weighing)).map((status) => status.id)).toEqual(['sent', 'accepted', 'hr-call', 'challenge', 'interview'])
   })
 })
 
 describe('scheduleEvent', () => {
   it('puts things on the calendar, moves them, and never touches the history of steps', () => {
-    const application = apply('Acme', 'Dev')
+    const application = createApplication({ company: 'Acme', title: 'Dev', appliedOn: '2026-03-01' }, statuses, at('2026-03-01T10:00:00.000Z'))
     const first = scheduleEvent(application, { at: '2026-03-10T18:00:00.000Z', kind: 'call', text: ' Call con Laura (RRHH) ' }, at('2026-03-09T00:00:00.000Z'))
     expect(first.application.events.at(-1)).toMatchObject({ id: first.eventId, kind: 'call', text: 'Call con Laura (RRHH)', statusId: 'sent' })
     const moved = scheduleEvent(first.application, { id: first.eventId, at: '2026-03-11T18:00:00.000Z', kind: 'call', text: 'Call con Laura (RRHH)', statusId: 'hr-call' })

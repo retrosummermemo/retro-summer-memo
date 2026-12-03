@@ -26,6 +26,10 @@
   ],
   "rewrites": [
     {
+      "source": "/login",
+      "destination": "/index.html"
+    },
+    {
       "source": "/oauth/consent",
       "destination": "/index.html"
     },

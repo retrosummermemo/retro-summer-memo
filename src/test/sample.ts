@@ -86,6 +86,7 @@ export function sampleDocument(): ResumeDocument {
         title: 'Backend Engineer',
         url: 'https://www.linkedin.com/jobs/view/4012345678/?refId=abc',
         posting: 'We need engines.',
+        appliedOn: '2026-03-01',
         attachment: { kind: 'cv', cvId: 'seed-cv', versionId: 'v-1' },
         note: 'Referral from Babbage',
       },
@@ -96,7 +97,7 @@ export function sampleDocument(): ResumeDocument {
     'Call on Monday',
     new Date('2026-03-05T10:00:00.000Z'),
   )
-  const globex = createApplication({ company: 'Globex', title: 'Frontend Dev' }, statuses, new Date('2026-04-01T10:00:00.000Z'))
+  const globex = createApplication({ company: 'Globex', title: 'Frontend Dev', appliedOn: '2026-04-01' }, statuses, new Date('2026-04-01T10:00:00.000Z'))
   const acmeDebriefed = saveDebrief(
     acme,
     {

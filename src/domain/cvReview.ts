@@ -7,7 +7,7 @@
 import { experienceCatalog } from './catalog'
 import { matchExperiencesToPosting, normalizePhrase, seedExperiences, type Experience } from './experiences'
 import type { Cv, Snapshot } from './model'
-import { isSingleColumn } from './templates'
+import { templateMeta } from './templates'
 
 export type CvFinding = { kind: string; message: string }
 
@@ -167,7 +167,7 @@ export function reviewCv(cv: Cv, snapshot: Snapshot, bank: Experience[], posting
   if ((cv.skillsFormat ?? 'list') === 'list' && (snapshot.skills?.length ?? 0) > 8) {
     findings.push({ kind: 'length', message: `${snapshot.skills?.length} skills as a vertical list take a lot of space: use skills_format "comma" (update_cv).` })
   }
-  if (!isSingleColumn(cv.templateId)) findings.push({ kind: 'ats', message: `The "${cv.templateId}" template uses columns; some screening software reads them out of order. "classic" or "modern" (single column) are the safest.` })
+  if (!templateMeta(cv.templateId).atsSafe) findings.push({ kind: 'ats', message: `The "${cv.templateId}" template uses columns; some screening software reads them out of order. Single-column templates like "classic", "modern", or "harvard" are the safest.` })
   const contact = snapshot.profile.fields.filter((field) => field.value.trim())
   if (!snapshot.profile.name || !contact.some((field) => field.kind === 'email')) findings.push({ kind: 'contact', message: 'Missing name or email in the header.' })
 

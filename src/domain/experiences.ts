@@ -194,3 +194,59 @@ function readString(value: unknown) {
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
+
+export type ReviewDecision = 'approved' | 'dismissed'
+
+export function reviewStatus(item: Experience): 'pending' | ReviewDecision {
+  const value = item.extra?.reviewStatus
+  return value === 'pending' || value === 'dismissed' ? value : 'approved'
+}
+
+export function approvedExperience(item: Experience) {
+  return reviewStatus(item) === 'approved'
+}
+
+/** Returns all entry IDs this achievement is linked to (primary + additional in extra.entryIds). */
+export function experienceEntryIds(item: Experience): string[] {
+  const seen = new Set<string>()
+  const result: string[] = []
+  const add = (value: unknown) => {
+    if (typeof value !== 'string') return
+    const trimmed = value.trim()
+    if (!trimmed || seen.has(trimmed)) return
+    seen.add(trimmed)
+    result.push(trimmed)
+  }
+  add(item.entryId)
+  if (Array.isArray(item.extra?.entryIds)) {
+    for (const id of item.extra.entryIds) add(id)
+  }
+  return result
+}
+
+export function experienceHasEntry(item: Experience, entryId: string): boolean {
+  return experienceEntryIds(item).includes(entryId)
+}
+
+export function withExperienceEntries(item: Experience, entryIds: string[]): Experience {
+  const unique = [...new Set(entryIds.map((id) => id.trim()).filter(Boolean))]
+  const { entryId: _oldEntryId, extra: oldExtra, ...rest } = item
+  const extra = oldExtra ? { ...oldExtra } : {}
+  if (unique.length > 1) {
+    extra.entryIds = unique
+  } else {
+    delete extra.entryIds
+  }
+  return {
+    ...rest,
+    ...(unique[0] ? { entryId: unique[0] } : {}),
+    ...(Object.keys(extra).length > 0 ? { extra } : {}),
+  }
+}
+
+/** Untouched catalog examples are prompts, not achievements claimed by the user. */
+export function personalExperiences(bank: Experience[], knowledge: { id: string; level: ExperienceLevel }[]) {
+  const levels = new Map(knowledge.map(answer => [answer.id, answer.level]))
+  return bank.filter(item => approvedExperience(item) && levels.get(item.id) !== 0 &&
+    (experienceEntryIds(item).length > 0 || (levels.get(item.id) ?? 0) > 0 || !seedById.has(item.id)))
+}

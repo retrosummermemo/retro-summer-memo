@@ -1,3 +1,4 @@
+import type { Experience, ReviewDecision } from '../domain/experiences'
 import type { ResumeDocument } from '../domain/model'
 
 /**
@@ -5,6 +6,8 @@ import type { ResumeDocument } from '../domain/model'
  * is editing. Pure, so it is safe to hand to a React state updater.
  */
 export type Rebase = (local: ResumeDocument) => ResumeDocument
+
+export type StoreConnection = 'connecting' | 'live' | 'offline' | 'local'
 
 /** Where the document lives. The UI and the use cases only ever talk to this interface. */
 export interface DocumentStore {
@@ -17,6 +20,7 @@ export interface DocumentStore {
    * Rejects when nothing was stored, so callers can tell the user and retry.
    */
   save(document: ResumeDocument): Promise<void>
+  reviewExperience(expected: Experience, decision: ReviewDecision): Promise<void>
   /** Notifies remote changes. Returns an unsubscribe function. */
-  subscribe(onRemote: (rebase: Rebase) => void): () => void
+  subscribe(onRemote: (rebase: Rebase) => void, onConnection?: (state: StoreConnection) => void): () => void
 }

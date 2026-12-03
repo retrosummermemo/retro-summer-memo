@@ -1,0 +1,50 @@
+.workspace-theme {
+  --surface: #101012;
+  --panel: #17171b;
+  --control: #1d1d22;
+  --interactive: #26262e;
+  --line: #2c2c35;
+  --ink: #f3f2f6;
+  --muted: #a5a3af;
+  --accent: #c5bbf5;
+  --accent-surface: #262237;
+  --positive: #80d4ae;
+  --mono: ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
+  background: var(--surface);
+  color: var(--ink);
+  color-scheme: dark;
+  font-family: var(--ui-font);
+}
+
+.workspace-theme :focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
+}
+
+.workspace-brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  color: var(--ink);
+}
+
+.workspace-brand svg { flex: none; }
+
+.signin.workspace-theme { height: 100%; overflow: auto; align-items: safe center; }
+.workspace-theme .signin-card { background: var(--panel); color: var(--ink); border-color: var(--line); }
+.workspace-theme .signin-card .button,
+.workspace-theme .signin-card .field input,
+.workspace-theme .signin-card .consent-link { background: var(--control); color: var(--ink); border-color: var(--line); }
+.workspace-theme .signin-card .button:hover { background: var(--interactive); }
+.workspace-theme .signin-card .button.primary { background: var(--ink); color: var(--surface); border-color: transparent; }
+.workspace-theme .signin-card .button.primary:hover { background: var(--accent); }
+.workspace-theme .signin-hint,
+.workspace-theme .signin-or,
+.workspace-theme .consent-meta dt { color: var(--muted); }
+.workspace-theme .signin-error { color: #ffa5ab; }
+.workspace-theme .signin-sent a { color: var(--accent); }
+.workspace-theme .signin-card .signin-home { color: var(--accent); text-decoration: none; }
+.workspace-theme .signin-card .signin-home:hover { text-decoration: underline; }
+.workspace-theme .signin-card .signin-home.button { color: var(--ink); }
+.workspace-theme .signin-card .signin-actions { flex-wrap: wrap; }
+.signout-error { padding: 8px 10px; border: 1px solid #51333e; border-radius: 6px; background: var(--panel); color: #ffa5ab; font-size: .875rem; }

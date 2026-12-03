@@ -5,8 +5,8 @@
  */
 import { findSection, sectionsView } from './content'
 import { buildCvVersion, rememberGraph } from './documentOps'
-import type { Experience } from './experiences'
-import { defaultFontSize, defaultMargin, type FontId } from './fonts'
+import { approvedExperience, experienceHasEntry, type Experience } from './experiences'
+import { defaultFont, defaultFontSize, defaultMargin, type FontId } from './fonts'
 import {
   arrangeNodes,
   personalGraph,
@@ -59,6 +59,7 @@ export function cvGraph(document: ResumeDocument, request: CvRequest) {
   const chosen = request.experienceIds
     .map((id) => document.bank.find((item) => item.id === id))
     .filter((item): item is Experience => Boolean(item))
+  if (chosen.some(item => !approvedExperience(item))) throw new Error('Este CV incluye un logro sin aprobar. Revisalo en Experiencia y logros.')
   const onlyEntries = request.entryIds ? new Set(request.entryIds) : null
   const placed = new Set<string>()
   const nodes: ResumeNode[] = [...personalGraph(document.profile).nodes]
@@ -76,7 +77,7 @@ export function cvGraph(document: ResumeDocument, request: CvRequest) {
     }
     nodes.push(roleNode)
     chosen
-      .filter((item) => item.entryId === role.id)
+      .filter((item) => experienceHasEntry(item, role.id))
       .forEach((item, order) => {
         const bullet: BulletNode = {
           id: crypto.randomUUID(),
@@ -107,11 +108,11 @@ export function cvGraph(document: ResumeDocument, request: CvRequest) {
         const section = findSection(document, value)
         return others.filter((view) => view.id === section?.id)
       })
-    : others.filter((view) => view.entries.some((entry) => onlyEntries?.has(entry.id) || chosen.some((item) => item.entryId === entry.id)))
+    : others.filter((view) => view.entries.some((entry) => onlyEntries?.has(entry.id) || chosen.some((item) => experienceHasEntry(item, entry.id))))
   wanted.forEach((view, index) => {
-    const listed = request.sectionIds && !onlyEntries ? null : view.entries.filter((entry) => onlyEntries?.has(entry.id) || chosen.some((item) => item.entryId === entry.id))
+    const listed = request.sectionIds && !onlyEntries ? null : view.entries.filter((entry) => onlyEntries?.has(entry.id) || chosen.some((item) => experienceHasEntry(item, entry.id)))
     const shown = listed ?? view.entries
-    const experiences = chosen.filter((item) => shown.some((entry) => entry.id === item.entryId))
+    const experiences = chosen.filter((item) => shown.some((entry) => experienceHasEntry(item, entry.id)))
     for (const item of experiences) placed.add(item.id)
     const node: SectionNode = {
       id: crypto.randomUUID(),
@@ -150,7 +151,7 @@ export function buildCv(
       posting: '',
       summary: '',
       templateId,
-      fontId: request.fontId ?? 'times',
+      fontId: request.fontId ?? defaultFont(templateId),
       fontSize: defaultFontSize(templateId),
       lineHeight: 1.15,
       marginId: defaultMargin(templateId),

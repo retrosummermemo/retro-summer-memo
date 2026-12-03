@@ -6,7 +6,11 @@
 import type { FontId } from './fonts'
 import {
   applyProfile,
+  arrangeNodes,
   buildResume,
+  isBulletNode,
+  isRoleNode,
+  type BulletNode,
   type Cv,
   type CvVersion,
   type Profile,
@@ -75,10 +79,80 @@ export function buildCvVersion(
   const version: CvVersion = {
     id: versionId,
     createdAt: (ids.now ?? new Date()).toISOString(),
-    snapshot: buildResume(cv.nodes, cv.edges, cv.summary, { sections: document.sections, bank: document.bank }),
+    snapshot: {
+      ...buildResume(cv.nodes, cv.edges, cv.summary, { sections: document.sections, bank: document.bank }),
+      presentation: structuredClone({
+        templateId: cv.templateId, fontId: cv.fontId, fontSize: cv.fontSize, lineHeight: cv.lineHeight,
+        marginId: cv.marginId, pageSize: cv.pageSize, skillsFormat: cv.skillsFormat,
+        enabledSections: cv.enabledSections, posting: cv.posting,
+        sections: document.sections.map(({ id, name, description, active, builtIn }) => ({ id, name, description, active, builtIn })),
+      }),
+    },
   }
   return {
     document: { ...document, cvs: document.cvs.map((item) => (item.id === cvId ? { ...item, versions: [...item.versions, version] } : item)) },
     versionId,
   }
+}
+
+/** Appends an approved experience to selected CV instances and regenerates their latest version. */
+export function includeExperienceInCvs(
+  document: ResumeDocument,
+  experienceId: string,
+  targetEntryId: string,
+  cvIds: string[],
+): ResumeDocument {
+  if (cvIds.length === 0) return document
+  const exp = document.bank.find((item) => item.id === experienceId)
+  if (!exp) return document
+
+  let targetTitle = ''
+  let targetCompany = ''
+  for (const job of document.profile.jobs) {
+    const role = job.roles.find((r) => r.id === targetEntryId)
+    if (role) {
+      targetTitle = role.title.trim().toLocaleLowerCase()
+      targetCompany = job.company.trim().toLocaleLowerCase()
+      break
+    }
+  }
+
+  let next = document
+  for (const cvId of cvIds) {
+    const baseCvs = rememberGraph(next)
+    const cv = baseCvs.find((item) => item.id === cvId)
+    if (!cv) continue
+    const alreadyHas = cv.nodes.some(
+      (node) => isBulletNode(node) && node.data.text.trim() === exp.text.trim(),
+    )
+    if (alreadyHas) continue
+    const roleNodes = cv.nodes.filter(isRoleNode)
+    const matchedRole =
+      (targetTitle
+        ? roleNodes.find(
+            (r) =>
+              r.data.title.trim().toLocaleLowerCase() === targetTitle &&
+              (!targetCompany || r.data.company.trim().toLocaleLowerCase() === targetCompany),
+          )
+        : undefined) ?? roleNodes[0]
+    if (!matchedRole) continue
+
+    const bullet: BulletNode = {
+      id: crypto.randomUUID(),
+      type: 'bullet',
+      position: { x: 400, y: matchedRole.position.y + 1 },
+      data: { text: exp.text, ability: '', skills: [...exp.skills] },
+    }
+    const edge = { id: `e-${matchedRole.id}-${bullet.id}`, source: matchedRole.id, target: bullet.id }
+    const nodes = arrangeNodes([...cv.nodes, bullet], [...cv.edges, edge])
+    const edges = [...cv.edges, edge]
+    const updatedCvs = baseCvs.map((item) => (item.id === cvId ? { ...item, nodes, edges } : item))
+    next = {
+      ...next,
+      cvs: updatedCvs,
+      ...(next.activeCvId === cvId ? { nodes, edges } : {}),
+    }
+    next = buildCvVersion(next, cvId).document
+  }
+  return next
 }

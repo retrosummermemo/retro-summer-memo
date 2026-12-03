@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64" fill="none">
+  <defs>
+    <linearGradient id="sky" x1="12" y1="6" x2="51" y2="59" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#B99CA9"/><stop offset=".55" stop-color="#8E758F"/><stop offset="1" stop-color="#51445F"/>
+    </linearGradient>
+    <linearGradient id="sun" x1="32" y1="17" x2="32" y2="43" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#F7DEAC"/><stop offset="1" stop-color="#E5AD9D"/>
+    </linearGradient>
+    <clipPath id="memo"><path d="M17 3h25l14 14v34a10 10 0 0 1-10 10H17A10 10 0 0 1 7 51V13A10 10 0 0 1 17 3Z"/></clipPath>
+    <mask id="stripes">
+      <path fill="#fff" d="M0 0h64v64H0z"/>
+      <path stroke="#000" stroke-width="1.5" d="M15 33h34M15 37h34M15 41h34"/>
+    </mask>
+  </defs>
+  <g clip-path="url(#memo)">
+    <path fill="url(#sky)" d="M0 0h64v64H0z"/>
+    <circle cx="32" cy="30" r="14" fill="url(#sun)" mask="url(#stripes)"/>
+    <path d="m4 47 14-11 12 10 13-7 18 12v16H4Z" fill="#77617F"/>
+    <path d="m3 56 18-11 14 8 15-7 15 12v9H3Z" fill="#51445F"/>
+    <path d="M42 3v10a4 4 0 0 0 4 4h10" fill="#F4DFC8"/>
+    <path d="M22 55h20" stroke="#E9C3B0" stroke-width="2" stroke-linecap="round"/>
+  </g>
+  <path d="M17 3h25l14 14v34a10 10 0 0 1-10 10H17A10 10 0 0 1 7 51V13A10 10 0 0 1 17 3Z" stroke="#F3DCCB" stroke-opacity=".55" stroke-width="1.5" stroke-linejoin="round"/>
+</svg>

@@ -1,28 +1,44 @@
 import { useEffect, useState, type ReactNode } from 'react'
 import { readStoredDocument } from '../adapters/local'
 import { openDocument, type OpenedDocument } from '../app/openDocument'
+import { detectPublicSiteHost } from '../domain/personalSite'
+import { hasReaderRoute, isLoginRoute, readerLink } from '../domain/readerRoute'
 import { createBackend, type Backend } from '../backend'
 import type { Session } from '../ports/auth'
 import type { DocumentStore } from '../ports/documentStore'
 import App, { type AssistantAccess } from './App'
 import { LogoMark } from './components/brand/Brand'
 import { Landing } from './components/landing/Landing'
+import { PublicSiteView } from './components/site/PublicSiteView'
 import { ConsentScreen } from './Consent'
 import { consentRequestId } from './consentRoute'
 import { SignInCard } from './SignIn'
+import { SignOutButton, type ReaderAccount } from './SignOut'
 
 export function Root() {
   const [backend] = useState(createBackend)
-  if (backend.kind === 'local') return <DocumentGate store={backend.store} />
-  return <AuthGate backend={backend} />
+  const [publicSiteHost] = useState(() => {
+    const extraHosts = String(import.meta.env.VITE_APP_HOSTS ?? '')
+      .split(',')
+      .map((item) => item.trim())
+      .filter(Boolean)
+    return detectPublicSiteHost(window.location.hostname, window.location.search, extraHosts)
+  })
+  const [initialRoute] = useState(() => {
+    const login = isLoginRoute(window.location.pathname, window.location.search)
+    const workspace = hasReaderRoute(window.location.search) || login
+    return { login, workspace }
+  })
+  if (publicSiteHost) {
+    return <PublicSiteView key={publicSiteHost} host={publicSiteHost} store={backend.publicSites} />
+  }
+  return <AuthGate backend={backend} workspace={initialRoute.workspace} login={initialRoute.login} />
 }
 
-type SupabaseBackend = Extract<Backend, { kind: 'supabase' }>
-
-function AuthGate({ backend }: { backend: SupabaseBackend }) {
+function AuthGate({ backend, workspace, login }: { backend: Backend; workspace: boolean; login: boolean }) {
   const [session, setSession] = useState<Session | null | undefined>(undefined)
-  /** Opened by an OAuth client (Claude via the MCP) asking for access: show the consent step. */
-  const [consentId] = useState(() => consentRequestId())
+  /** Opened by an OAuth client (Claude / ChatGPT via the MCP) asking for access: show the consent step. */
+  const [consentId] = useState(() => (backend.kind === 'supabase' ? consentRequestId() : ''))
 
   useEffect(() => {
     let active = true
@@ -36,32 +52,54 @@ function AuthGate({ backend }: { backend: SupabaseBackend }) {
     }
   }, [backend])
 
-  if (session === undefined) return <Splash text="Cargando…" />
-  if (!session) {
-    // An assistant asking for access gets the plain sign-in; everyone else, the home page.
-    if (consentId) {
-      return (
-        <SignInCard
-          auth={backend.auth}
-          devMailbox={backend.devMailbox}
-          lede="Para conectar tu asistente con Resume, primero entrá a tu cuenta."
-        />
-      )
+  // If the user landed on /login or ?view=login and is now signed in, move them into the app cleanly.
+  useEffect(() => {
+    if (session && login && !consentId) {
+      window.history.replaceState(null, '', readerLink({ view: 'onboarding' }))
     }
-    return <Landing auth={backend.auth} devMailbox={backend.devMailbox} />
+  }, [session, login, consentId])
+
+  if (session === undefined) return <Splash text="Cargando…" />
+  if (!consentId && !workspace) return <Landing canOpenWorkspace={Boolean(session)} />
+  if (!session) {
+    return (
+      <SignInCard
+        auth={backend.auth}
+        devMailbox={backend.kind === 'supabase' ? backend.devMailbox : ''}
+        isConsent={Boolean(consentId)}
+        isLocal={backend.kind === 'local'}
+        lede={
+          consentId
+            ? 'Iniciá sesión para conectar tu asistente.'
+            : 'Sin contraseñas.'
+        }
+      />
+    )
   }
-  if (consentId) return <ConsentScreen consent={backend.consent} authorizationId={consentId} email={session.email} />
-  return <SignedIn key={session.userId} backend={backend} session={session} />
+  if (consentId && backend.kind === 'supabase') {
+    return <ConsentScreen consent={backend.consent} authorizationId={consentId} email={session.email} />
+  }
+  return <SignedIn key={session.userId} backend={backend} session={session} startedFromLogin={login} />
 }
 
-function SignedIn({ backend, session }: { backend: SupabaseBackend; session: Session }) {
-  const [store] = useState(() => backend.storeFor(session))
+function SignedIn({ backend, session, startedFromLogin }: { backend: Backend; session: Session; startedFromLogin: boolean }) {
+  const [store] = useState(() => (backend.kind === 'supabase' ? backend.storeFor(session) : backend.store))
+
+  async function signOut() {
+    await backend.auth.signOut()
+    window.location.replace('/')
+  }
+
+  const assistant: AssistantAccess | undefined =
+    backend.kind === 'supabase' ? { mcpUrl: backend.mcpUrl, access: backend.consent } : undefined
+
   return (
     <DocumentGate
       store={store}
-      importFromBrowser
-      account={{ email: session.email, onSignOut: () => void backend.auth.signOut() }}
-      assistant={{ mcpUrl: backend.mcpUrl, access: backend.consent }}
+      importFromBrowser={backend.kind === 'supabase'}
+      account={{ email: session.email, onSignOut: signOut }}
+      assistant={assistant}
+      startedFromLogin={startedFromLogin}
     />
   )
 }
@@ -73,11 +111,13 @@ function DocumentGate({
   importFromBrowser = false,
   account,
   assistant,
+  startedFromLogin = false,
 }: {
   store: DocumentStore
   importFromBrowser?: boolean
-  account?: { email: string; onSignOut: () => void }
+  account?: ReaderAccount
   assistant?: AssistantAccess
+  startedFromLogin?: boolean
 }) {
   const [state, setState] = useState<GateState>({ status: 'loading' })
   const [attempt, setAttempt] = useState(0)
@@ -111,22 +151,28 @@ function DocumentGate({
         >
           Reintentar
         </button>
-        {account ? (
-          <button type="button" className="button" onClick={account.onSignOut}>
-            Cerrar sesión
-          </button>
-        ) : null}
+        <a href="/" className="button signin-home">Volver al inicio</a>
+        {account ? <SignOutButton account={account} className="button" /> : null}
       </Splash>
     )
   }
   const notice =
     state.opened.created === 'imported' ? 'Importamos a tu cuenta los datos que tenías en este navegador.' : undefined
-  return <App initialDocument={state.opened.document} store={store} account={account} notice={notice} assistant={assistant} />
+  return (
+    <App
+      initialDocument={state.opened.document}
+      store={store}
+      account={account}
+      notice={notice}
+      assistant={assistant}
+      startedFromLogin={startedFromLogin}
+    />
+  )
 }
 
 function Splash({ text, children }: { text: string; children?: ReactNode }) {
   return (
-    <div className="signin">
+    <div className="signin workspace-theme">
       <div className="signin-card">
         <LogoMark size={28} />
         <p>{text}</p>

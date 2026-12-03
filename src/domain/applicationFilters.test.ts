@@ -16,7 +16,7 @@ const day = (n: number) => new Date(Date.UTC(2026, 10, n, 12))
 const now = day(30)
 
 function applied(company: string, title: string, on: number, extra: Partial<Application> = {}): Application {
-  return { ...createApplication({ company, title, location: 'Buenos Aires' }, statuses, day(on)), ...extra }
+  return { ...createApplication({ company, title, location: 'Buenos Aires', appliedOn: day(on).toISOString().slice(0, 10) }, statuses, day(on)), ...extra }
 }
 
 const acme = moveApplication(applied('Acme', 'Senior Backend Engineer', 1), 'challenge', 'Take-home en Go', day(20))

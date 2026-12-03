@@ -50,7 +50,7 @@ describe('agenda', () => {
     acme = scheduleEvent(acme, { at: '2026-11-18T18:00:00.000Z', kind: 'call', text: 'Call con Laura (RRHH)' }).application
     acme = scheduleEvent(acme, { at: '2026-11-21T13:00:00.000Z', kind: 'interview', text: 'Técnica con el CTO' }).application
     const weighing = createApplication({ company: 'Initech', title: 'SRE', statusId: 'considering' }, statuses, new Date('2026-11-12T10:00:00.000Z'))
-    const quiet = createApplication({ company: 'Hooli', title: 'Dev' }, statuses, new Date('2026-10-01T10:00:00.000Z'))
+    const quiet = createApplication({ company: 'Hooli', title: 'Dev', appliedOn: '2026-10-01' }, statuses, new Date('2026-10-01T10:00:00.000Z'))
     return { ...document, applications: [acme, weighing, quiet] }
   }
 

@@ -22,10 +22,32 @@ export function fontName(id: FontId) {
 }
 
 export function defaultFont(templateId: TemplateId): FontId {
-  if (templateId === 'modern') return 'inter'
-  if (templateId === 'sidebar') return 'sans'
-  if (templateId === 'timeline') return 'georgia'
-  return 'times'
+  switch (templateId) {
+    case 'modern':
+      return 'inter'
+    case 'sidebar':
+    case 'swiss':
+    case 'minimal':
+    case 'nordic':
+    case 'technical':
+    case 'split':
+    case 'mono':
+    case 'obsidian':
+    case 'impact':
+    case 'cards':
+      return 'sans'
+    case 'timeline':
+    case 'executive':
+    case 'ribbon':
+      return 'georgia'
+    case 'editorial':
+    case 'atelier':
+      return 'palatino'
+    case 'classic':
+    case 'harvard':
+    default:
+      return 'times'
+  }
 }
 
 export const fontSizes = [9, 10, 11, 12, 14] as const
@@ -37,8 +59,9 @@ export function isFontSize(value: unknown): value is FontSize {
 }
 
 export function defaultFontSize(templateId: TemplateId): FontSize {
-  if (templateId === 'sidebar') return 11
-  return 12
+  if (templateId === 'technical') return 10
+  if (templateId === 'classic' || templateId === 'timeline' || templateId === 'editorial') return 12
+  return 11
 }
 
 export const lineSpacings = [1, 1.15, 1.5, 2] as const
