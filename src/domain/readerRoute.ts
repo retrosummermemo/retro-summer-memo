@@ -11,6 +11,7 @@ export type ReaderRoute =
   | { view: 'updates' }
   | { view: 'achievements' }
   | { view: 'onboarding' }
+  | { view: 'memo' }
 
 export function hasReaderRoute(search: string): boolean {
   const params = new URLSearchParams(search)
@@ -30,6 +31,7 @@ export function readReaderRoute(search: string): ReaderRoute {
   const params = new URLSearchParams(search)
   if (params.get('view') === 'home') return { view: 'home' }
   if (params.get('view') === 'onboarding') return { view: 'onboarding' }
+  if (params.get('view') === 'memo') return { view: 'memo' }
   if (params.get('view') === 'site') return { view: 'site' }
   if (params.get('view') === 'integrations') return { view: 'integrations' }
   if (params.get('view') === 'settings') return { view: 'settings' }

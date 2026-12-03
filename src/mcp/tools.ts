@@ -73,6 +73,9 @@ import {
   type PersonalSite,
 } from '../domain/personalSite'
 import type { DocumentStore } from '../ports/documentStore'
+import type { InboxStore } from '../ports/inbox'
+import { memoBrief, registerMemoTools } from './memoTools'
+import { CV_WIDGET, cvView, widgetMeta } from './views'
 import { documentView, patchDocument, type EditableDocument } from './document'
 import { APP_URL, CV_GUIDE, MODEL_GUIDE, ONBOARDING_GUIDE } from './guide'
 import { hasResult, postingFit, reviewCv } from '../domain/cvReview'
@@ -84,7 +87,7 @@ import type { PatchOperation } from './jsonPatch'
 import { readerLink } from '../domain/readerRoute'
 import { preparationStatuses, recordSubmission, submissions } from '../domain/submissions'
 
-export type ToolContext = { store: DocumentStore; now?: () => Date }
+export type ToolContext = { store: DocumentStore; inbox?: InboxStore; now?: () => Date }
 
 const json = (data: unknown) => ({ content: [{ type: 'text' as const, text: JSON.stringify(data, null, 2) }] })
 const levelLabel: Record<number, string> = { 0: 'sin experiencia', 1: 'personal', 2: 'profesional' }
@@ -269,7 +272,7 @@ function draftOf(document: ResumeDocument, cvId: string) {
   return { cv, snapshot: buildResume(cv.nodes, cv.edges, cv.summary, { sections: document.sections, bank: document.bank }) }
 }
 
-export function registerTools(server: McpServer, { store, now: clock = () => new Date() }: ToolContext) {
+export function registerTools(server: McpServer, { store, inbox, now: clock = () => new Date() }: ToolContext) {
   async function open(): Promise<ResumeDocument> {
     const document = await store.load()
     if (!document) throw new Error(`Tu cuenta todavía no está creada: entrá una vez a ${APP_URL} y volvé a intentar.`)
@@ -320,10 +323,13 @@ export function registerTools(server: McpServer, { store, now: clock = () => new
         },
         pipeline: document.applicationStatuses.map((status) => ({ step: status.name, kind: status.kind })),
         start_with: startingPoints(setup, agenda, now),
+        ...(await memoBrief(document, inbox, now)),
         ...(setup.mode === 'empty' ? { onboarding_guide: ONBOARDING_GUIDE } : {}),
       })
     },
   )
+
+  registerMemoTools(server, { store, inbox, now: clock, open })
 
   server.registerTool(
     'verify_connection',
@@ -1491,6 +1497,7 @@ export function registerTools(server: McpServer, { store, now: clock = () => new
             "The CV of this application (one per application): without cv_id, rebuilds that application's CV or creates it. With the cv_id of a general CV, records it as the CV sent there instead. To tailor a general CV for an application, copy_cv it first.",
           ),
       }),
+      _meta: widgetMeta(CV_WIDGET),
     },
     async (input) => {
       const document = await open()
@@ -1532,14 +1539,18 @@ export function registerTools(server: McpServer, { store, now: clock = () => new
       await store.save(next)
       const cv = next.cvs.find((item) => item.id === cvId)!
       const review = reviewCv(cv, cv.versions.at(-1)!.snapshot, next.bank)
-      return json({
-        cv_id: cvId,
-        version_id: versionId,
-        ...(cv.applicationId ? { application_id: cv.applicationId } : { general: true }),
-        outline,
-        review,
-        review_and_download: readerLink({ view: 'cvs', cvId, versionId }, APP_URL),
-      })
+      return {
+        ...json({
+          cv_id: cvId,
+          version_id: versionId,
+          ...(cv.applicationId ? { application_id: cv.applicationId } : { general: true }),
+          outline,
+          review,
+          review_and_download: readerLink({ view: 'cvs', cvId, versionId }, APP_URL),
+          shown: 'Clients that support it draw this CV in the chat; also give the link.',
+        }),
+        structuredContent: cvView(next, cv, cv.versions.at(-1)),
+      }
     },
   )
 
