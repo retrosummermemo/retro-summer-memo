@@ -123,7 +123,7 @@ jobs:
           cache: npm
       - run: npm ci
       - name: Database migrations
-        run: npx supabase db push --remote="$SUPABASE_PROJECT_REF" --skip-vault --yes
+        run: npx supabase db push --remote="$SUPABASE_PROJECT_REF" --skip-vault --yes --debug
       - name: MCP function
         run: |
           npm run mcp:build
