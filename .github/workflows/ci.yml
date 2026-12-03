@@ -56,7 +56,9 @@ jobs:
       - name: Build the MCP function
         run: npm run mcp:build
       - name: Start Supabase (applies every migration)
-        run: npx supabase start -x imgproxy,logflare,vector,supavisor,studio
+        run: |
+          npx supabase stop --no-backup || true
+          npx supabase start -x imgproxy,logflare,vector,supavisor,studio
       - name: Expose its URL and key to the tests
         run: |
           npx supabase status -o env > supabase.env
@@ -79,6 +81,9 @@ jobs:
       - name: Function logs
         if: failure()
         run: cat functions.log || true
+      - name: Stop Supabase
+        if: always()
+        run: npx supabase stop --no-backup || true
 
   deploy:
     name: Deploy to production
